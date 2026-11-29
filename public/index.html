@@ -21,6 +21,20 @@ body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;backgrou
 .menu button.on{background:var(--blue);color:#fff}
 .menu span{width:22px;text-align:center}
 main{min-width:0;max-width:980px;margin:0 auto}
+body{padding-bottom:100px}
+.bnav{position:fixed;left:50%;transform:translateX(-50%);bottom:10px;width:calc(100% - 20px);max-width:980px;background:#123f33;border-radius:24px;display:flex;z-index:20;padding:6px 4px}
+.bnav button{flex:1;background:none;color:#fff;opacity:.65;font-size:12px;font-weight:500;padding:8px 0;display:flex;flex-direction:column;align-items:center;gap:3px;border-radius:14px}
+.bnav button.on{opacity:1;font-weight:700}
+.bnav span{font-size:20px;filter:grayscale(1) brightness(0) invert(1)}
+.sheet{position:fixed;left:50%;transform:translateX(-50%);top:10px;bottom:86px;width:calc(100% - 20px);max-width:980px;background:#fff;border-radius:22px 22px 0 0;box-shadow:0 0 0 100vmax #0006;overflow:auto;z-index:15;padding:10px 14px;display:none}
+.sheet.open{display:block}
+.sheet h4{margin:14px 0 4px;font-size:12px;letter-spacing:.05em;color:var(--muted);text-transform:uppercase}
+.sg{display:grid;grid-template-columns:1fr 1fr;gap:2px}
+.si{display:flex;align-items:center;gap:12px;background:none;color:var(--ink);font-weight:400;font-size:15px;text-align:left;padding:13px 10px;border-radius:12px}
+.si.on{background:#f1f1f1;font-weight:700}
+.si span{font-size:18px;filter:grayscale(1) contrast(1.3)}
+.si.on span{filter:none}
+.si small{color:var(--muted);font-size:10px}
 .tabs{display:flex;gap:8px;margin:0 auto 14px;max-width:980px}
 .tabs button{flex:1;background:#fff;color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:12px}
 .tabs button.on{background:var(--soft);color:var(--navy);border-color:#a9dcba}
@@ -68,17 +82,17 @@ dialog::backdrop{background:#0008}
 </head>
 <body>
 <div class="top">
-  <div class="brand"><b class="nmw">Warung Stok</b><small>Pemilik · stok &amp; penjualan · v7</small></div>
-  <button onclick="openCari()">🔎 Cari</button>
-  <button onclick="keluar()">Keluar</button>
+  <button id="menuBtn" onclick="toggleSheet()">☰ Menu</button>
+  <div class="brand"><b class="nmw">Warung Stok</b><small>Pemilik · stok &amp; penjualan · v8</small></div>
+  <button onclick="openCari()">🔎</button>
 </div>
 <div id="toast"></div>
 <div class="wrap">
-<div class="tabs"><button data-t="beranda" class="on" onclick="tab('beranda')">🏠 Beranda</button><button data-t="menu" onclick="tab('menu')">☰ Menu</button></div>
+<div class="sheet" id="sheet"></div>
 <main>
   <section id="tab-beranda"><div id="beranda"></div></section>
 
-  <section id="tab-menu" class="hide"><div class="row"><h2 class="ptitle" style="margin:0">Menu Utama</h2><span class="muted" id="mcount"></span></div><div class="mgrid" id="mgrid" style="margin-top:12px"></div></section>
+  <section id="tab-riwayat" class="hide"><h2 class="ptitle">Riwayat Transaksi</h2><div class="card" id="riwList"></div></section>
 
   <section id="tab-penjualan" class="hide"><h2 class="ptitle">Penjualan</h2><div class="card" id="penjList"></div></section>
 
@@ -86,9 +100,10 @@ dialog::backdrop{background:#0008}
 
   <section id="tab-pengaturan" class="hide"><h2 class="ptitle">Pengaturan</h2>
     <div class="card"><label style="margin:0">Nama warung<input id="p_nama"></label><button style="margin-top:10px" onclick="simpanPengaturan()">Simpan</button></div>
-    <div class="card"><b>Cadangan data</b><p class="muted">Unduh semua data stok ke sebuah file.</p><button class="alt" onclick="backup()">Unduh Cadangan</button></div></section>
+    <div class="card"><b>Cadangan data</b><p class="muted">Unduh semua data stok ke sebuah file.</p><button class="alt" onclick="backup()">Unduh Cadangan</button></div>
+    <div class="card"><button class="red" onclick="keluar()">Keluar</button></div></section>
 
-  <section id="tab-soon" class="hide"><h2 class="ptitle" id="soonTitle"></h2><div class="card"><p>🚧 Fitur ini sedang disiapkan.</p><button class="alt" onclick="tab('menu')">Kembali ke Menu</button></div></section>
+  <section id="tab-soon" class="hide"><h2 class="ptitle" id="soonTitle"></h2><div class="card"><p>🚧 Fitur ini sedang disiapkan.</p><button class="alt" onclick="toggleSheet()">Buka Menu</button></div></section>
 
   <section id="tab-pesanan" class="hide">
     <div class="row" style="margin-bottom:10px"><b>Pesanan ke gudang</b><button class="sm" onclick="openOrd()">+ Pesanan</button></div>
@@ -134,6 +149,14 @@ dialog::backdrop{background:#0008}
 </div>
 
 
+
+<div class="bnav">
+  <button data-t="beranda" class="on" onclick="tab('beranda')"><span>🏠</span>Beranda</button>
+  <button data-t="kasir" onclick="tab('kasir')"><span>🛒</span>Kasir</button>
+  <button data-t="stok" onclick="tab('produk')"><span>📦</span>Produk</button>
+  <button data-t="lap" onclick="tab('lap')"><span>📈</span>Laporan</button>
+  <button data-t="pengaturan" onclick="tab('pengaturan')"><span>👤</span>Profil</button>
+</div>
 
 <dialog id="dlgCari">
   <input id="cq" placeholder="Cari halaman: stok, pesanan, laporan..." oninput="renderCari()" onkeydown="if(event.key==='Enter'){const f=cariList()[0];if(f){dlgCari.close();tab(f.k)}}">
@@ -210,45 +233,53 @@ async function api(url, method='GET', body){
 }
 
 const PAGES=[
-{k:'beranda',n:'Beranda',i:'🏠',w:'home ringkasan dashboard',s:'beranda'},
-{k:'kasir',n:'Kasir',i:'🛒',w:'scan barcode jual',s:'kasir'},
-{k:'produk',n:'Produk',i:'📦',w:'barang master',s:'stok'},
-{k:'kategori',n:'Kategori',i:'🗂️',w:'jenis barang',soon:1},
-{k:'stok',n:'Stok Barang',i:'🏬',w:'gudang warung stok',s:'stok'},
-{k:'pembelian',n:'Pembelian',i:'🚚',w:'pesanan gudang belanja kulakan',s:'pesanan'},
-{k:'penjualan',n:'Penjualan',i:'🧾',w:'riwayat transaksi jual',s:'penjualan'},
-{k:'retur',n:'Retur Barang',i:'↩️',w:'kembali tukar',soon:1},
-{k:'pelanggan',n:'Pelanggan',i:'👥',w:'customer',s:'kontak'},
-{k:'supplier',n:'Supplier',i:'📇',w:'gudang pemasok',s:'kontak'},
-{k:'keuangan',n:'Keuangan',i:'👛',w:'uang',soon:1},
-{k:'hutang',n:'Hutang &amp; Piutang',i:'🤝',w:'kasbon utang',soon:1},
-{k:'lap',n:'Laporan',i:'📈',w:'untung omzet penjualan',s:'lap'},
-{k:'karyawan',n:'Karyawan',i:'👔',w:'pegawai',soon:1},
-{k:'pengaturan',n:'Pengaturan',i:'⚙️',w:'nama warung cadangan',s:'pengaturan'},
-{k:'scan',n:'Scan Foto',i:'📷',w:'kamera foto ai',s:'scan'}];
-const SECS=['beranda','menu','stok','kasir','pesanan','scan','lap','penjualan','kontak','pengaturan','soon'];
-let kJenis='pelanggan';
+{g:'Utama',k:'beranda',n:'Beranda',i:'🏠',w:'home ringkasan dashboard',s:'beranda'},
+{g:'Utama',k:'kasir',n:'Kasir',i:'🛒',w:'scan barcode jual',s:'kasir'},
+{g:'Utama',k:'penjualan',n:'Penjualan',i:'🧾',w:'riwayat jual',s:'penjualan'},
+{g:'Utama',k:'riwayat',n:'Riwayat Transaksi',i:'🕘',w:'semua transaksi masuk keluar',s:'riwayat'},
+{g:'Inventaris',k:'produk',n:'Produk',i:'📦',w:'barang master',s:'stok'},
+{g:'Inventaris',k:'kategori',n:'Kategori',i:'🗂️',w:'jenis barang',soon:1},
+{g:'Inventaris',k:'stok',n:'Stok Barang',i:'🏬',w:'gudang warung stok',s:'stok'},
+{g:'Inventaris',k:'pembelian',n:'Pembelian',i:'🚚',w:'pesanan gudang belanja kulakan',s:'pesanan'},
+{g:'Inventaris',k:'supplier',n:'Supplier',i:'📇',w:'gudang pemasok',s:'kontak'},
+{g:'Inventaris',k:'scan',n:'Scan Foto',i:'📷',w:'kamera foto ai',s:'scan'},
+{g:'Manajemen',k:'pelanggan',n:'Pelanggan',i:'👥',w:'customer',s:'kontak'},
+{g:'Manajemen',k:'keuangan',n:'Keuangan',i:'👛',w:'uang',soon:1},
+{g:'Manajemen',k:'hutang',n:'Hutang &amp; Piutang',i:'🤝',w:'kasbon utang',soon:1},
+{g:'Manajemen',k:'lap',n:'Laporan',i:'📈',w:'untung omzet penjualan',s:'lap'},
+{g:'Manajemen',k:'karyawan',n:'Karyawan',i:'👔',w:'pegawai',soon:1},
+{g:'Sistem',k:'pengaturan',n:'Pengaturan',i:'⚙️',w:'nama warung cadangan profil keluar',s:'pengaturan'}];
+const SECS=['beranda','stok','kasir','pesanan','scan','lap','penjualan','riwayat','kontak','pengaturan','soon'];
+let kJenis='pelanggan', curK='beranda';
 function tab(k){
   const p=PAGES.find(x=>x.k===k)||{s:k};
-  let sec=k==='menu'?'menu':(p.soon?'soon':p.s);
+  let sec=p.soon?'soon':p.s;
   if(!SECS.includes(sec)) sec='beranda';
+  curK=k; closeSheet();
   SECS.forEach(x=>$('tab-'+x).classList.toggle('hide',x!==sec));
-  document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===(sec==='beranda'?'beranda':'menu')));
+  document.querySelectorAll('.bnav button').forEach(b=>b.classList.toggle('on',b.dataset.t===sec));
   if(sec!=='kasir') stopCam();
   if(p.soon) $('soonTitle').textContent=p.n.replace('&amp;','&');
   if(sec==='kasir') loadKasir();
   if(sec==='lap') loadLap();
   if(sec==='beranda') loadBeranda();
   if(sec==='pesanan') loadPesanan();
-  if(sec==='menu') renderMenu();
   if(sec==='penjualan') loadPenjualan();
+  if(sec==='riwayat') loadRiwayat();
   if(sec==='kontak'){kJenis=k==='supplier'?'supplier':'pelanggan';loadKontak()}
   if(sec==='pengaturan') $('p_nama').value=localStorage.namaWarung||'Warung Stok';
   window.scrollTo(0,0);
 }
-function renderMenu(){
-  $('mgrid').innerHTML=PAGES.map(p=>`<button class="mt" onclick="tab('${p.k}')"><span>${p.i}</span>${p.n}${p.soon?'<small>segera</small>':''}</button>`).join('');
-  $('mcount').textContent=PAGES.length+' menu';
+function renderSheet(){
+  $('sheet').innerHTML=[...new Set(PAGES.map(p=>p.g))].map(g=>`<h4>${g}</h4><div class="sg">${PAGES.filter(p=>p.g===g).map(p=>`<button class="si ${p.k===curK?'on':''}" onclick="tab('${p.k}')"><span>${p.i}</span><div>${p.n}${p.soon?' <small>segera</small>':''}</div></button>`).join('')}</div>`).join('');
+}
+function toggleSheet(){const s=$('sheet');if(s.classList.contains('open')){s.classList.remove('open')}else{renderSheet();s.classList.add('open')}}
+function closeSheet(){$('sheet').classList.remove('open')}
+document.addEventListener('click',e=>{
+  if($('sheet').classList.contains('open')&&!e.target.closest('#sheet,#menuBtn,.bnav')){e.stopPropagation();e.preventDefault();closeSheet()}
+},true);
+async function loadRiwayat(){
+  try{$('riwList').innerHTML=aktivitasHtml(await api('/api/tx?n=300'))}catch(e){toast(e.message)}
 }
 function jam(t){return new Date(t).toLocaleString('id-ID',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Jakarta'})}
 function aktivitasHtml(tx){

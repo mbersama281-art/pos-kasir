@@ -1,6 +1,7 @@
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 const app = express();
 app.use(express.json({ limit: '8mb' }));
@@ -16,19 +17,98 @@ try { db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); } catch (e) {}
 if (!db.orders) db.orders = [];
 if (!db.kontak) db.kontak = [];
 if (!db.profil) db.profil = {};
-for (const k of ['sales', 'expenses', 'kategori', 'audit']) if (!db[k]) db[k] = [];
+for (const k of ['sales', 'expenses', 'kategori', 'audit', 'users', 'sessions']) if (!db[k]) db[k] = [];
+// Darurat lupa password pemilik: set RESET_USERS=1 di Railway, deploy, buat akun baru, LALU HAPUS variabelnya.
+if (process.env.RESET_USERS === '1') { db.users = []; db.sessions = []; }
 const save = () => fs.writeFileSync(DB_FILE, JSON.stringify(db));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
-// Proteksi sederhana pakai password (opsional, set APP_PASSWORD di Railway)
+// ---- Login nama + password, dengan peran: pemilik / admin / kasir ----
+const sha = x => crypto.createHash('sha256').update(String(x)).digest('hex');
+const hashPw = (pw, salt) => crypto.scryptSync(String(pw), salt, 32).toString('hex');
+const cekPw = (u, pw) => { try { return crypto.timingSafeEqual(Buffer.from(hashPw(pw, u.salt), 'hex'), Buffer.from(u.hash, 'hex')); } catch (e) { return false; } };
+function buatUser(nama, password, role) { const salt = crypto.randomBytes(16).toString('hex'); return { id: uid(), nama, role, salt, hash: hashPw(password, salt) }; }
+function buatSesi(u) {
+  const tok = crypto.randomBytes(32).toString('hex');
+  db.sessions = db.sessions.filter(x => x.exp > Date.now());
+  db.sessions.push({ h: sha(tok), uid: u.id, exp: Date.now() + 30 * 864e5 }); save(); return tok;
+}
+const gagal = new Map();
+const PUBLIC = new Set(['GET /auth/status', 'POST /auth/login', 'POST /auth/setup']);
+function izin(u, req) {
+  if (u.role === 'pemilik') return true;
+  const k = req.method + ' ' + req.path.replace(/\/(?=[a-z0-9]*\d)[a-z0-9]{8,}/g, '/:id');
+  if (k.startsWith('POST /auth/') || k === 'GET /auth/me') return true;
+  if (u.role === 'admin') return !k.includes(' /users');
+  return ['GET /items', 'GET /kategori', 'GET /sales', 'GET /profil'].includes(k) || (k === 'POST /checkout' && !(req.body && req.body.type === 'in'));
+}
 app.use('/api', (req, res, next) => {
-  if (PASS && req.get('x-pass') !== PASS) return res.status(401).json({ error: 'Password salah' });
+  if (PUBLIC.has(req.method + ' ' + req.path)) return next();
+  const tok = req.get('x-token') || '', h = tok && sha(tok);
+  const sesi = h && db.sessions.find(x => x.h === h && x.exp > Date.now());
+  const user = sesi && db.users.find(u => u.id === sesi.uid);
+  if (!user) return res.status(401).json({ error: 'Silakan masuk dulu' });
+  req.user = user;
+  if (!izin(user, req)) return res.status(403).json({ error: 'Peran ' + user.role + ' tidak punya akses ke fitur ini' });
   next();
+});
+app.get('/api/auth/status', (req, res) => res.json({ setup: db.users.length === 0, kodeSetup: !!PASS }));
+app.post('/api/auth/setup', (req, res) => {
+  const b = req.body || {};
+  if (db.users.length) return res.status(400).json({ error: 'Akun pemilik sudah dibuat' });
+  if (!PASS) return res.status(500).json({ error: 'Isi APP_PASSWORD di Railway dulu (dipakai sebagai kode setup)' });
+  if (b.kode !== PASS) return res.status(403).json({ error: 'Kode setup salah' });
+  const nama = String(b.nama || '').trim().slice(0, 40);
+  if (!nama) return res.status(400).json({ error: 'Nama wajib diisi' });
+  if (String(b.password || '').length < 6) return res.status(400).json({ error: 'Password minimal 6 karakter' });
+  const u = buatUser(nama, b.password, 'pemilik'); db.users.push(u);
+  res.json({ token: buatSesi(u), user: { nama: u.nama, role: u.role } });
+});
+app.post('/api/auth/login', (req, res) => {
+  const b = req.body || {}, key = (req.get('x-forwarded-for') || '').split(',')[0].trim() + '|' + String(b.nama || '').trim().toLowerCase();
+  const g = gagal.get(key), aktif = g && g.until > Date.now();
+  if (aktif && g.n >= 5) return res.status(429).json({ error: 'Terlalu banyak percobaan. Coba lagi beberapa menit lagi.' });
+  const u = db.users.find(x => x.nama.toLowerCase() === String(b.nama || '').trim().toLowerCase());
+  if (!u || !cekPw(u, b.password || '')) { gagal.set(key, { n: (aktif ? g.n : 0) + 1, until: Date.now() + 5 * 60e3 }); return res.status(401).json({ error: 'Nama atau password salah' }); }
+  gagal.delete(key);
+  res.json({ token: buatSesi(u), user: { nama: u.nama, role: u.role } });
+});
+app.post('/api/auth/logout', (req, res) => { const h = sha(req.get('x-token') || ''); db.sessions = db.sessions.filter(x => x.h !== h); save(); res.json({ ok: true }); });
+app.get('/api/auth/me', (req, res) => res.json({ nama: req.user.nama, role: req.user.role }));
+app.post('/api/auth/password', (req, res) => {
+  const b = req.body || {};
+  if (!cekPw(req.user, b.lama || '')) return res.status(400).json({ error: 'Password lama salah' });
+  if (String(b.baru || '').length < 6) return res.status(400).json({ error: 'Password baru minimal 6 karakter' });
+  const n = buatUser(req.user.nama, b.baru, req.user.role); req.user.salt = n.salt; req.user.hash = n.hash;
+  const h = sha(req.get('x-token') || ''); db.sessions = db.sessions.filter(x => x.uid !== req.user.id || x.h === h);
+  save(); res.json({ ok: true });
+});
+app.get('/api/users', (req, res) => res.json(db.users.map(u => ({ id: u.id, nama: u.nama, role: u.role }))));
+app.post('/api/users', (req, res) => {
+  const b = req.body || {}, nama = String(b.nama || '').trim().slice(0, 40);
+  if (!nama) return res.status(400).json({ error: 'Nama wajib diisi' });
+  if (!['pemilik', 'admin', 'kasir'].includes(b.role)) return res.status(400).json({ error: 'Peran tidak valid' });
+  if (String(b.password || '').length < 6) return res.status(400).json({ error: 'Password minimal 6 karakter' });
+  if (db.users.some(u => u.nama.toLowerCase() === nama.toLowerCase())) return res.status(400).json({ error: 'Nama itu sudah dipakai' });
+  const u = buatUser(nama, b.password, b.role); db.users.push(u); save(); res.json({ id: u.id, nama: u.nama, role: u.role });
+});
+app.delete('/api/users/:id', (req, res) => {
+  const u = db.users.find(x => x.id === req.params.id);
+  if (!u) return res.status(404).json({ error: 'Pengguna tidak ada' });
+  if (u.id === req.user.id) return res.status(400).json({ error: 'Tidak bisa menghapus akun yang sedang dipakai' });
+  if (u.role === 'pemilik' && db.users.filter(x => x.role === 'pemilik').length < 2) return res.status(400).json({ error: 'Harus ada minimal satu pemilik' });
+  db.users = db.users.filter(x => x.id !== u.id); db.sessions = db.sessions.filter(x => x.uid !== u.id); save(); res.json({ ok: true });
+});
+app.post('/api/users/:id/reset', (req, res) => {
+  const u = db.users.find(x => x.id === req.params.id), pw = String((req.body || {}).password || '');
+  if (!u) return res.status(404).json({ error: 'Pengguna tidak ada' });
+  if (pw.length < 6) return res.status(400).json({ error: 'Password minimal 6 karakter' });
+  const n = buatUser(u.nama, pw, u.role); u.salt = n.salt; u.hash = n.hash; db.sessions = db.sessions.filter(x => x.uid !== u.id); save(); res.json({ ok: true });
 });
 
 // Catatan aktivitas otomatis untuk semua perubahan data yang berhasil
-function audit(aksi, detail) { db.audit.push({ t: Date.now(), aksi, detail: String(detail || '').slice(0, 200) }); if (db.audit.length > 2000) db.audit.splice(0, db.audit.length - 2000); }
-const AKSI = { 'POST /items': 'Tambah barang', 'PUT /items/:id': 'Ubah barang', 'DELETE /items/:id': 'Hapus barang', 'POST /items/:id/move': 'Stok masuk/keluar', 'POST /items/:id/pindah': 'Pindah gudang ke warung', 'POST /checkout': 'Penjualan', 'POST /orders': 'Pesanan gudang dibuat', 'POST /orders/:id/done': 'Pesanan gudang datang', 'DELETE /orders/:id': 'Pesanan dihapus', 'POST /kontak': 'Tambah kontak', 'DELETE /kontak/:id': 'Hapus kontak', 'PUT /profil': 'Ubah profil', 'POST /kategori': 'Tambah kategori', 'DELETE /kategori/:id': 'Hapus kategori', 'POST /pengeluaran': 'Catat pengeluaran', 'DELETE /pengeluaran/:id': 'Hapus pengeluaran' };
+function audit(aksi, detail, oleh) { db.audit.push({ t: Date.now(), aksi, detail: String(detail || '').slice(0, 200), oleh: String(oleh || '').slice(0, 40) }); if (db.audit.length > 2000) db.audit.splice(0, db.audit.length - 2000); }
+const AKSI = { 'POST /items': 'Tambah barang', 'PUT /items/:id': 'Ubah barang', 'DELETE /items/:id': 'Hapus barang', 'POST /items/:id/move': 'Stok masuk/keluar', 'POST /items/:id/pindah': 'Pindah gudang ke warung', 'POST /checkout': 'Penjualan', 'POST /orders': 'Pesanan gudang dibuat', 'POST /orders/:id/done': 'Pesanan gudang datang', 'DELETE /orders/:id': 'Pesanan dihapus', 'POST /kontak': 'Tambah kontak', 'DELETE /kontak/:id': 'Hapus kontak', 'PUT /profil': 'Ubah profil', 'POST /kategori': 'Tambah kategori', 'DELETE /kategori/:id': 'Hapus kategori', 'POST /pengeluaran': 'Catat pengeluaran', 'DELETE /pengeluaran/:id': 'Hapus pengeluaran', 'POST /auth/login': 'Masuk', 'POST /auth/logout': 'Keluar', 'POST /auth/setup': 'Buat akun pemilik', 'POST /auth/password': 'Ganti password', 'POST /users': 'Tambah pengguna', 'DELETE /users/:id': 'Hapus pengguna', 'POST /users/:id/reset': 'Reset password pengguna' };
 app.use('/api', (req, res, next) => {
   if (req.method === 'GET') return next();
   const j = res.json.bind(res);
@@ -37,7 +117,7 @@ app.use('/api', (req, res, next) => {
       const key = req.method + ' ' + req.path.replace(/\/(?=[a-z0-9]*\d)[a-z0-9]{8,}/g, '/:id');
       let aksi = AKSI[key] || key;
       if (key === 'POST /checkout' && req.body && req.body.type === 'in') aksi = 'Barang masuk (scan gudang)';
-      audit(aksi, (req.body && (req.body.nama || req.body.keterangan)) || (b && b.total != null ? 'Rp ' + b.total + ' · ' + (b.bayar === 'qris' ? 'QRIS' : 'Tunai') : ''));
+      audit(aksi, (req.body && (req.body.nama || req.body.keterangan)) || (b && b.total != null ? 'Rp ' + b.total + ' · ' + (b.bayar === 'qris' ? 'QRIS' : 'Tunai') : ''), req.user ? req.user.nama : String((req.body && req.body.nama) || ''));
       save();
     }
     return j(b);
@@ -311,7 +391,8 @@ app.get('/api/kas', (req, res) => {
 
 app.get('/api/backup', (req, res) => {
   res.setHeader('Content-Disposition', 'attachment; filename="warung-stok-cadangan.json"');
-  res.json(db);
+  const { sessions, users, ...sisa } = db;   // sandi dan sesi tidak ikut dicadangkan
+  res.json({ ...sisa, users: users.map(u => ({ id: u.id, nama: u.nama, role: u.role })) });
 });
 
 app.use(express.static(path.join(__dirname, 'public')));

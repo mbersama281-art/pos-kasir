@@ -14,6 +14,9 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 let db = { items: [], tx: [] };
 try { db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); } catch (e) {}
 if (!db.orders) db.orders = [];
+if (!db.kontak) db.kontak = [];
+if (!db.profil) db.profil = {};
+for (const k of ['sales', 'expenses', 'kategori', 'audit']) if (!db[k]) db[k] = [];
 const save = () => fs.writeFileSync(DB_FILE, JSON.stringify(db));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
@@ -23,11 +26,29 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
+// Catatan aktivitas otomatis untuk semua perubahan data yang berhasil
+function audit(aksi, detail) { db.audit.push({ t: Date.now(), aksi, detail: String(detail || '').slice(0, 200) }); if (db.audit.length > 2000) db.audit.splice(0, db.audit.length - 2000); }
+const AKSI = { 'POST /items': 'Tambah barang', 'PUT /items/:id': 'Ubah barang', 'DELETE /items/:id': 'Hapus barang', 'POST /items/:id/move': 'Stok masuk/keluar', 'POST /items/:id/pindah': 'Pindah gudang ke warung', 'POST /checkout': 'Penjualan', 'POST /orders': 'Pesanan gudang dibuat', 'POST /orders/:id/done': 'Pesanan gudang datang', 'DELETE /orders/:id': 'Pesanan dihapus', 'POST /kontak': 'Tambah kontak', 'DELETE /kontak/:id': 'Hapus kontak', 'PUT /profil': 'Ubah profil', 'POST /kategori': 'Tambah kategori', 'DELETE /kategori/:id': 'Hapus kategori', 'POST /pengeluaran': 'Catat pengeluaran', 'DELETE /pengeluaran/:id': 'Hapus pengeluaran' };
+app.use('/api', (req, res, next) => {
+  if (req.method === 'GET') return next();
+  const j = res.json.bind(res);
+  res.json = b => {
+    if ((res.statusCode || 200) < 400) {
+      const key = req.method + ' ' + req.path.replace(/\/(?=[a-z0-9]*\d)[a-z0-9]{8,}/g, '/:id');
+      let aksi = AKSI[key] || key;
+      if (key === 'POST /checkout' && req.body && req.body.type === 'in') aksi = 'Barang masuk (scan gudang)';
+      audit(aksi, (req.body && (req.body.nama || req.body.keterangan)) || (b && b.total != null ? 'Rp ' + b.total + ' · ' + (b.bayar === 'qris' ? 'QRIS' : 'Tunai') : ''));
+      save();
+    }
+    return j(b);
+  };
+  next();
+});
 app.get('/api/items', (req, res) => res.json(db.items));
 
 function clean(b){
   const n=v=>Math.max(0,+v||0), t=v=>String(v==null?'':v).trim();
-  const o={nama:t(b.nama),satuan:t(b.satuan)||'pcs',isi:n(b.isi),beliDus:n(b.beliDus),beli:n(b.beli),jual:n(b.jual),jualDus:n(b.jualDus),stok:n(b.stok),gudang:n(b.gudang),min:n(b.min),kode:t(b.kode),kodeDus:t(b.kodeDus)};
+  const o={nama:t(b.nama),satuan:t(b.satuan)||'pcs',isi:n(b.isi),beliDus:n(b.beliDus),beli:n(b.beli),jual:n(b.jual),jualDus:n(b.jualDus),stok:n(b.stok),gudang:n(b.gudang),min:n(b.min),kode:t(b.kode),kodeDus:t(b.kodeDus),kategori:t(b.kategori)};
   if(o.isi<=0){o.isi=0;o.beliDus=0;o.jualDus=0;o.kodeDus='';o.stok+=o.gudang;o.gudang=0;}
   else if(o.beliDus&&!o.beli)o.beli=o.beliDus/o.isi;
   return o;
@@ -106,12 +127,20 @@ app.post('/api/checkout',(req,res)=>{
   const sn=snap();
   try{ for(const l of lines) applyMove(type,db.items.find(i=>i.id===l.itemId),l.unit,l.qty); }
   catch(e){ restore(sn); return res.status(400).json({error:e.message}); }
-  save(); res.json({ok:true});
+  let total=0; const bayar=req.body.bayar==='qris'?'qris':'tunai';
+  if(type==='out'){
+    const sl=lines.map(l=>{const it=db.items.find(i=>i.id===l.itemId);const harga=l.unit==='dus'?(it.jualDus||it.jual*it.isi):it.jual;total+=harga*l.qty;return{itemId:it.id,nama:it.nama,unit:l.unit,satuan:it.satuan,qty:l.qty,harga}});
+    db.sales.push({id:uid(),t:Date.now(),bayar,total,diterima:+req.body.diterima||0,lines:sl});
+  }
+  save(); res.json({ok:true,total,bayar});
 });
 
 app.get('/api/report', (req, res) => {
-  const start = new Date(); start.setHours(0, 0, 0, 0);
-  const week = Date.now() - 7 * 864e5;
+  // hari dihitung pakai zona waktu WIB (UTC+7), ubah lewat TZ_OFFSET_HOURS kalau perlu
+  const OFF = (+process.env.TZ_OFFSET_HOURS || 7) * 36e5;
+  const dayStart = t => Math.floor((t + OFF) / 864e5) * 864e5 - OFF;
+  const start = dayStart(Date.now());
+  const week = start - 6 * 864e5;
   const out = db.tx.filter(t => t.type === 'out');
   const sum = list => ({
     omzet: list.reduce((a, t) => a + t.jual * t.qty, 0),
@@ -120,11 +149,22 @@ app.get('/api/report', (req, res) => {
   });
   const top = {};
   out.filter(t => t.t >= week).forEach(t => top[t.nama] = (top[t.nama] || 0) + t.qty);
+  const harian = [];
+  for (let k = 6; k >= 0; k--) {
+    const a = start - k * 864e5, e = a + 864e5;
+    harian.push({ tgl: new Date(a + OFF).toISOString().slice(0, 10), ...sum(out.filter(t => t.t >= a && t.t < e)) });
+  }
+  const sh = db.sales.filter(x => x.t >= start);
+  const sb = c => sh.filter(x => x.bayar === c).reduce((a, x) => a + x.total, 0);
   res.json({
-    hariIni: sum(out.filter(t => t.t >= start.getTime())),
+    bayarHariIni: { tunai: sb('tunai'), qris: sb('qris') }, transaksiHariIni: sh.length,
+    harian,
+    hariIni: sum(out.filter(t => t.t >= start)),
     mingguIni: sum(out.filter(t => t.t >= week)),
     terlaris: Object.entries(top).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([nama, qty]) => ({ nama, qty })),
-    nilaiStok: db.items.reduce((a, i) => a + i.beli * (i.stok + (i.gudang || 0)), 0)
+    nilaiStok: db.items.reduce((a, i) => a + i.beli * (i.stok + (i.gudang || 0)), 0),
+    nilaiWarung: db.items.reduce((a, i) => a + i.beli * i.stok, 0),
+    nilaiGudang: db.items.reduce((a, i) => a + i.beli * (i.gudang || 0), 0)
   });
 });
 
@@ -204,6 +244,74 @@ app.post('/api/orders/:id/done', (req, res) => {
 app.delete('/api/orders/:id', (req, res) => {
   db.orders = db.orders.filter(x => x.id !== req.params.id);
   save(); res.json({ ok: true });
+});
+
+app.get('/api/tx', (req, res) => {
+  const n = Math.min(+(req.query && req.query.n) || 30, 500);
+  res.json(db.tx.slice(-n).reverse());
+});
+app.get('/api/kontak', (req, res) => {
+  const j = req.query && req.query.jenis;
+  res.json(db.kontak.filter(k => !j || k.jenis === j));
+});
+app.post('/api/kontak', (req, res) => {
+  const b = req.body;
+  if (!String(b.nama || '').trim()) return res.status(400).json({ error: 'Nama wajib diisi' });
+  const k = { id: uid(), jenis: b.jenis === 'supplier' ? 'supplier' : 'pelanggan', nama: String(b.nama).trim(), hp: String(b.hp || '').trim(), catatan: String(b.catatan || '').trim() };
+  db.kontak.push(k); save(); res.json(k);
+});
+app.delete('/api/kontak/:id', (req, res) => {
+  db.kontak = db.kontak.filter(k => k.id !== req.params.id); save(); res.json({ ok: true });
+});
+
+app.get('/api/profil', (req, res) => res.json(db.profil));
+app.put('/api/profil', (req, res) => {
+  const b = req.body || {}, t = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+  const foto = typeof b.foto === 'string' && b.foto.startsWith('data:image/') && b.foto.length < 200000 ? b.foto : '';
+  const qris = typeof b.qris === 'string' && b.qris.startsWith('data:image/') && b.qris.length < 400000 ? b.qris : '';
+  db.profil = { pemilik: t(b.pemilik, 80), warung: t(b.warung, 80), hp: t(b.hp, 30), alamat: t(b.alamat, 200), foto,
+    bank: t(b.bank, 40), rekening: t(b.rekening, 30).replace(/[^0-9 \-]/g, ''), atasNama: t(b.atasNama, 80), qris };
+  save(); res.json(db.profil);
+});
+
+const OFFH = (+process.env.TZ_OFFSET_HOURS || 7) * 36e5;
+const lim = req => Math.min(+(req.query && req.query.n) || 50, 500);
+app.get('/api/sales', (req, res) => res.json(db.sales.slice(-lim(req)).reverse()));
+app.get('/api/audit', (req, res) => res.json(db.audit.slice(-lim(req)).reverse()));
+app.get('/api/kategori', (req, res) => res.json(db.kategori));
+app.post('/api/kategori', (req, res) => {
+  const n = String((req.body || {}).nama || '').trim().slice(0, 50);
+  if (!n) return res.status(400).json({ error: 'Nama kategori wajib diisi' });
+  if (db.kategori.some(k => k.nama.toLowerCase() === n.toLowerCase())) return res.status(400).json({ error: 'Kategori itu sudah ada' });
+  const k = { id: uid(), nama: n }; db.kategori.push(k); save(); res.json(k);
+});
+app.delete('/api/kategori/:id', (req, res) => {
+  const k = db.kategori.find(x => x.id === req.params.id);
+  if (k) db.items.forEach(i => { if (i.kategori === k.nama) i.kategori = ''; });
+  db.kategori = db.kategori.filter(x => x.id !== req.params.id); save(); res.json({ ok: true });
+});
+app.get('/api/pengeluaran', (req, res) => res.json(db.expenses.slice(-100).reverse()));
+app.post('/api/pengeluaran', (req, res) => {
+  const b = req.body || {}, jumlah = +b.jumlah, ket = String(b.keterangan || '').trim().slice(0, 100);
+  if (!ket) return res.status(400).json({ error: 'Keterangan wajib diisi' });
+  if (!(jumlah > 0)) return res.status(400).json({ error: 'Jumlah harus lebih dari 0' });
+  const e = { id: uid(), t: Date.now(), keterangan: ket, jumlah, kategori: String(b.kategori || '').trim().slice(0, 40) };
+  db.expenses.push(e); save(); res.json(e);
+});
+app.delete('/api/pengeluaran/:id', (req, res) => { db.expenses = db.expenses.filter(x => x.id !== req.params.id); save(); res.json({ ok: true }); });
+// Arus kas bulan ini (WIB): pemasukan dari penjualan, pengeluaran toko, dan pembelian ke gudang
+app.get('/api/kas', (req, res) => {
+  const d = new Date(Date.now() + OFFH), mulai = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) - OFFH;
+  const sm = db.sales.filter(x => x.t >= mulai), sum = (a, f) => a.reduce((t, x) => t + f(x), 0);
+  const masukTunai = sum(sm.filter(x => x.bayar === 'tunai'), x => x.total), masukQris = sum(sm.filter(x => x.bayar === 'qris'), x => x.total);
+  const keluarPengeluaran = sum(db.expenses.filter(x => x.t >= mulai), x => x.jumlah);
+  const keluarPembelian = sum(db.orders.filter(o => o.status === 'selesai' && (o.tglDatang || 0) >= mulai), o => sum(o.lines, l => (l.harga || 0) * l.qty));
+  res.json({ masukTunai, masukQris, keluarPengeluaran, keluarPembelian, bersih: masukTunai + masukQris - keluarPengeluaran - keluarPembelian });
+});
+
+app.get('/api/backup', (req, res) => {
+  res.setHeader('Content-Disposition', 'attachment; filename="warung-stok-cadangan.json"');
+  res.json(db);
 });
 
 app.use(express.static(path.join(__dirname, 'public')));

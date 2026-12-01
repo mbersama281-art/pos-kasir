@@ -238,10 +238,12 @@ app.get('/api/report', (req, res) => {
     const a = start - k * 864e5, e = a + 864e5;
     harian.push({ tgl: new Date(a + OFF).toISOString().slice(0, 10), ...sum(out.filter(t => t.t >= a && t.t < e)) });
   }
+  const dm = new Date(Date.now() + OFF), mulaiBulan = Date.UTC(dm.getUTCFullYear(), dm.getUTCMonth(), 1) - OFF;
   const sh = db.sales.filter(x => x.t >= start);
   const sb = c => sh.filter(x => x.bayar === c).reduce((a, x) => a + x.total, 0);
   res.json({
     bayarHariIni: { tunai: sb('tunai'), qris: sb('qris') }, transaksiHariIni: sh.length,
+    bulanIni: sum(out.filter(t => t.t >= mulaiBulan)),
     harian,
     hariIni: sum(out.filter(t => t.t >= start)),
     mingguIni: sum(out.filter(t => t.t >= week)),
@@ -391,6 +393,33 @@ app.get('/api/kas', (req, res) => {
   const keluarPengeluaran = sum(db.expenses.filter(x => x.t >= mulai), x => x.jumlah);
   const keluarPembelian = sum(db.orders.filter(o => o.status === 'selesai' && (o.tglDatang || 0) >= mulai), o => sum(o.lines, l => (l.harga || 0) * l.qty));
   res.json({ masukTunai, masukQris, keluarPengeluaran, keluarPembelian, bersih: masukTunai + masukQris - keluarPengeluaran - keluarPembelian });
+});
+
+// ---- Laporan per bulan (harian) atau per tahun (bulanan), zona waktu WIB ----
+const BLN_PANJANG = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+app.get('/api/laporan', (req, res) => {
+  const q = req.query || {}, mode = q.mode === 'tahun' ? 'tahun' : 'bulan';
+  const y = Math.min(Math.max(parseInt(q.tahun) || new Date().getUTCFullYear(), 2000), 2100), m = Math.min(Math.max(parseInt(q.bulan) || 1, 1), 12);
+  const mulai = (mode === 'tahun' ? Date.UTC(y, 0, 1) : Date.UTC(y, m - 1, 1)) - OFFH, akhir = (mode === 'tahun' ? Date.UTC(y + 1, 0, 1) : Date.UTC(y, m, 1)) - OFFH;
+  const dalam = t => t >= mulai && t < akhir, kunci = t => new Date(t + OFFH).toISOString().slice(0, mode === 'tahun' ? 7 : 10), p2 = n => String(n).padStart(2, '0');
+  const rows = [], idx = {}, jml = mode === 'tahun' ? 12 : new Date(Date.UTC(y, m, 0)).getUTCDate();
+  for (let i = 1; i <= jml; i++) {
+    const k = mode === 'tahun' ? y + '-' + p2(i) : y + '-' + p2(m) + '-' + p2(i);
+    const r = { key: k, label: mode === 'tahun' ? BLN_PANJANG[i - 1].slice(0, 3) : String(i), omzet: 0, untung: 0, transaksi: 0, terjual: 0 };
+    rows.push(r); idx[k] = r;
+  }
+  const total = { omzet: 0, untung: 0, transaksi: 0, terjual: 0, tunai: 0, qris: 0, pengeluaran: 0 }, laris = {};
+  for (const t of db.tx) {
+    if (t.type !== 'out' || !dalam(t.t)) continue;
+    const r = idx[kunci(t.t)], o = t.jual * t.qty, u = (t.jual - t.beli) * t.qty;
+    r.omzet += o; r.untung += u; r.terjual += t.qty; total.omzet += o; total.untung += u; total.terjual += t.qty; laris[t.nama] = (laris[t.nama] || 0) + t.qty;
+  }
+  for (const s of db.sales) { if (!dalam(s.t)) continue; idx[kunci(s.t)].transaksi++; total.transaksi++; total[s.bayar === 'qris' ? 'qris' : 'tunai'] += s.total; }
+  for (const e of db.expenses) if (dalam(e.t)) total.pengeluaran += e.jumlah;
+  rows.forEach(r => { r.omzet = Math.round(r.omzet); r.untung = Math.round(r.untung); });
+  total.omzet = Math.round(total.omzet); total.untung = Math.round(total.untung);
+  res.json({ mode, tahun: y, bulan: m, judul: mode === 'tahun' ? 'Tahun ' + y : BLN_PANJANG[m - 1] + ' ' + y, rows, total,
+    terlaris: Object.entries(laris).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([nama, qty]) => ({ nama, qty })) });
 });
 
 // ---- Notifikasi pembayaran QRIS (penerima webhook) ----

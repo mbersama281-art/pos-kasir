@@ -17,7 +17,8 @@ try { db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); } catch (e) {}
 if (!db.orders) db.orders = [];
 if (!db.kontak) db.kontak = [];
 if (!db.profil) db.profil = {};
-for (const k of ['sales', 'expenses', 'kategori', 'audit', 'users', 'sessions']) if (!db[k]) db[k] = [];
+for (const k of ['sales', 'expenses', 'kategori', 'audit', 'users', 'sessions', 'qris']) if (!db[k]) db[k] = [];
+if (!db.integrasi) db.integrasi = { token: '' };
 // Darurat lupa password pemilik: set RESET_USERS=1 di Railway, deploy, buat akun baru, LALU HAPUS variabelnya.
 if (process.env.RESET_USERS === '1') { db.users = []; db.sessions = []; }
 const save = () => fs.writeFileSync(DB_FILE, JSON.stringify(db));
@@ -34,13 +35,13 @@ function buatSesi(u) {
   db.sessions.push({ h: sha(tok), uid: u.id, exp: Date.now() + 30 * 864e5 }); save(); return tok;
 }
 const gagal = new Map();
-const PUBLIC = new Set(['GET /auth/status', 'POST /auth/login', 'POST /auth/setup']);
+const PUBLIC = new Set(['GET /auth/status', 'POST /auth/login', 'POST /auth/setup', 'POST /webhook/qris']);
 function izin(u, req) {
   if (u.role === 'pemilik') return true;
   const k = req.method + ' ' + req.path.replace(/\/(?=[a-z0-9]*\d)[a-z0-9]{8,}/g, '/:id');
   if (k.startsWith('POST /auth/') || k === 'GET /auth/me') return true;
   if (u.role === 'admin') return !k.includes(' /users');
-  return ['GET /items', 'GET /kategori', 'GET /sales', 'GET /profil'].includes(k) || (k === 'POST /checkout' && !(req.body && req.body.type === 'in'));
+  return ['GET /items', 'GET /kategori', 'GET /sales', 'GET /profil', 'GET /qris'].includes(k) || (k === 'POST /checkout' && !(req.body && req.body.type === 'in'));
 }
 app.use('/api', (req, res, next) => {
   if (PUBLIC.has(req.method + ' ' + req.path)) return next();
@@ -108,7 +109,7 @@ app.post('/api/users/:id/reset', (req, res) => {
 
 // Catatan aktivitas otomatis untuk semua perubahan data yang berhasil
 function audit(aksi, detail, oleh) { db.audit.push({ t: Date.now(), aksi, detail: String(detail || '').slice(0, 200), oleh: String(oleh || '').slice(0, 40) }); if (db.audit.length > 2000) db.audit.splice(0, db.audit.length - 2000); }
-const AKSI = { 'POST /items': 'Tambah barang', 'PUT /items/:id': 'Ubah barang', 'DELETE /items/:id': 'Hapus barang', 'POST /items/:id/move': 'Stok masuk/keluar', 'POST /items/:id/pindah': 'Pindah gudang ke warung', 'POST /checkout': 'Penjualan', 'POST /orders': 'Pesanan gudang dibuat', 'POST /orders/:id/done': 'Pesanan gudang datang', 'DELETE /orders/:id': 'Pesanan dihapus', 'POST /kontak': 'Tambah kontak', 'DELETE /kontak/:id': 'Hapus kontak', 'PUT /profil': 'Ubah profil', 'POST /kategori': 'Tambah kategori', 'DELETE /kategori/:id': 'Hapus kategori', 'POST /pengeluaran': 'Catat pengeluaran', 'DELETE /pengeluaran/:id': 'Hapus pengeluaran', 'POST /auth/login': 'Masuk', 'POST /auth/logout': 'Keluar', 'POST /auth/setup': 'Buat akun pemilik', 'POST /auth/password': 'Ganti password', 'POST /users': 'Tambah pengguna', 'DELETE /users/:id': 'Hapus pengguna', 'POST /users/:id/reset': 'Reset password pengguna' };
+const AKSI = { 'POST /items': 'Tambah barang', 'PUT /items/:id': 'Ubah barang', 'DELETE /items/:id': 'Hapus barang', 'POST /items/:id/move': 'Stok masuk/keluar', 'POST /items/:id/pindah': 'Pindah gudang ke warung', 'POST /checkout': 'Penjualan', 'POST /orders': 'Pesanan gudang dibuat', 'POST /orders/:id/done': 'Pesanan gudang datang', 'DELETE /orders/:id': 'Pesanan dihapus', 'POST /kontak': 'Tambah kontak', 'DELETE /kontak/:id': 'Hapus kontak', 'PUT /profil': 'Ubah profil', 'POST /kategori': 'Tambah kategori', 'DELETE /kategori/:id': 'Hapus kategori', 'POST /pengeluaran': 'Catat pengeluaran', 'DELETE /pengeluaran/:id': 'Hapus pengeluaran', 'POST /auth/login': 'Masuk', 'POST /auth/logout': 'Keluar', 'POST /auth/setup': 'Buat akun pemilik', 'POST /auth/password': 'Ganti password', 'POST /users': 'Tambah pengguna', 'DELETE /users/:id': 'Hapus pengguna', 'POST /users/:id/reset': 'Reset password pengguna', 'POST /webhook/qris': 'Pembayaran QRIS masuk', 'POST /integrasi/token': 'Buat token notifikasi baru', 'POST /qris/simulasi': 'Tes notifikasi QRIS' };
 app.use('/api', (req, res, next) => {
   if (req.method === 'GET') return next();
   const j = res.json.bind(res);
@@ -210,9 +211,12 @@ app.post('/api/checkout',(req,res)=>{
   let total=0; const bayar=req.body.bayar==='qris'?'qris':'tunai';
   if(type==='out'){
     const sl=lines.map(l=>{const it=db.items.find(i=>i.id===l.itemId);const harga=l.unit==='dus'?(it.jualDus||it.jual*it.isi):it.jual;total+=harga*l.qty;return{itemId:it.id,nama:it.nama,unit:l.unit,satuan:it.satuan,qty:l.qty,harga}});
-    db.sales.push({id:uid(),t:Date.now(),bayar,total,diterima:+req.body.diterima||0,lines:sl});
+    const sale={id:uid(),t:Date.now(),bayar,total,diterima:+req.body.diterima||0,lines:sl};
+    // QRIS: cocokkan otomatis dengan pembayaran masuk (nominal sama, 30 menit terakhir, bukan simulasi)
+    if(bayar==='qris'){const q=db.qris.find(x=>!x.matched&&!x.simulasi&&x.nominal===total&&Date.now()-x.t<30*60e3);if(q){q.matched=true;q.saleId=sale.id;sale.qrisId=q.id;}}
+    db.sales.push(sale);
   }
-  save(); res.json({ok:true,total,bayar});
+  save(); res.json({ok:true,total,bayar,terdeteksi:type==='out'&&bayar==='qris'&&!!(db.sales[db.sales.length-1]||{}).qrisId});
 });
 
 app.get('/api/report', (req, res) => {
@@ -387,6 +391,27 @@ app.get('/api/kas', (req, res) => {
   const keluarPengeluaran = sum(db.expenses.filter(x => x.t >= mulai), x => x.jumlah);
   const keluarPembelian = sum(db.orders.filter(o => o.status === 'selesai' && (o.tglDatang || 0) >= mulai), o => sum(o.lines, l => (l.harga || 0) * l.qty));
   res.json({ masukTunai, masukQris, keluarPengeluaran, keluarPembelian, bersih: masukTunai + masukQris - keluarPengeluaran - keluarPembelian });
+});
+
+// ---- Notifikasi pembayaran QRIS (penerima webhook) ----
+function tokenIntegrasi() { if (!db.integrasi.token) { db.integrasi.token = crypto.randomBytes(24).toString('hex'); save(); } return db.integrasi.token; }
+function catatQris(nominal, pengirim, ref, simulasi) {
+  const p = { id: uid(), t: Date.now(), nominal, pengirim, ref, matched: false, simulasi: !!simulasi };
+  db.qris.push(p); if (db.qris.length > 1000) db.qris.splice(0, db.qris.length - 1000); save(); return p;
+}
+app.get('/api/integrasi', (req, res) => res.json({ token: tokenIntegrasi() }));
+app.post('/api/integrasi/token', (req, res) => { db.integrasi.token = crypto.randomBytes(24).toString('hex'); save(); res.json({ token: db.integrasi.token }); });
+app.get('/api/qris', (req, res) => res.json(db.qris.slice(-lim(req)).reverse()));
+app.post('/api/qris/simulasi', (req, res) => res.json({ ok: true, id: catatQris(10000, 'Tes (simulasi)', '', true).id }));
+app.post('/api/webhook/qris', (req, res) => {
+  const b = req.body || {}, q = req.query || {}, tok = String(req.get('x-webhook-token') || q.token || b.token || ''), real = tokenIntegrasi();
+  if (!tok || !crypto.timingSafeEqual(Buffer.from(sha(tok), 'hex'), Buffer.from(sha(real), 'hex'))) return res.status(403).json({ error: 'Token salah' });
+  const raw = b.nominal ?? b.amount ?? b.jumlah, nominal = Math.round(Number(String(raw ?? '').replace(/,/g, '')));
+  if (!(nominal > 0) || nominal > 1e9) return res.status(400).json({ error: 'nominal harus angka lebih dari 0, contoh 10000' });
+  const ref = String(b.ref || b.reference || b.id || '').slice(0, 80);
+  if (ref && db.qris.some(x => x.ref === ref)) return res.json({ ok: true, duplikat: true });
+  const p = catatQris(nominal, String(b.pengirim || b.name || b.sender || '').slice(0, 60), ref, false);
+  res.json({ ok: true, id: p.id, total: nominal, bayar: 'qris' });
 });
 
 app.get('/api/backup', (req, res) => {

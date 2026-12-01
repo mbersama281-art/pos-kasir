@@ -52,6 +52,8 @@ body{padding-bottom:24px}
 #loginBox{position:fixed;inset:0;z-index:90;background:radial-gradient(circle at 50% 30%,#fff,#e2f4e8 75%);display:grid;place-items:center;padding:16px;overflow:auto}
 #loginBox.hide{display:none}
 body.kasir .adm{display:none}
+.dlgmsg{position:sticky;top:0;z-index:5;background:#fee2e2;color:#991b1b;border:1px solid #f5b5b5;border-radius:10px;padding:9px 11px;margin:8px 0;font-size:14px}
+.nb{position:absolute;top:-3px;right:-3px;background:#dc2626;color:#fff;border-radius:99px;font-size:10px;min-width:16px;height:16px;line-height:16px;text-align:center;padding:0 3px}
 .hlogo{width:46px;height:46px;object-fit:contain;background:#fff;border-radius:50%;padding:3px}
 .tabs{display:flex;gap:8px;margin:0 auto 14px;max-width:980px}
 .tabs button{flex:1;background:#fff;color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:12px}
@@ -112,13 +114,14 @@ dialog::backdrop{background:#0008}
 <div class="top">
   <button id="menuBtn" onclick="toggleSheet()">☰ Menu</button>
   <img class="logoimg hlogo" alt="">
-  <div class="brand"><b class="nmw">Maju Bersama</b><small id="hsub">Warung Kelontong · v13</small></div>
+  <div class="brand"><b class="nmw">Maju Bersama</b><small id="hsub">Warung Kelontong · v14</small></div>
   <div class="hnav">
     <button data-t="beranda" class="on" title="Beranda" onclick="tab('beranda')"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10"/><path d="M10 20v-6h4v6"/></svg></button>
     <button data-t="kasir" title="Kasir" onclick="tab('kasir')"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2.5 3.5h3l2.4 11.5h11.2l2-8.5H6.2"/></svg></button>
     <button data-t="stok" title="Produk" onclick="tab('produk')"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7z"/><path d="M3.8 7.2 12 12l8.2-4.8M12 12v9.3"/></svg></button>
     <button data-t="lap" title="Laporan" onclick="tab('lap')"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg></button>
     <button data-t="pengaturan" title="Profil" onclick="tab('pengaturan')"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.2 3.6-6.5 8-6.5s8 2.3 8 6.5"/></svg></button>
+    <button title="Notifikasi QRIS" onclick="bukaNotif()" style="position:relative"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg><span class="nb hide" id="notifBadge">0</span></button>
     <button title="Cari" onclick="openCari()"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
   </div>
 </div>
@@ -150,6 +153,12 @@ dialog::backdrop{background:#0008}
       <div style="margin-top:16px"><b>Gambar QRIS warung</b><div id="qrPrev" style="margin:8px 0"></div>
         <label class="btn" style="display:inline-block;padding:8px 12px;font-size:14px;color:#fff;cursor:pointer">Unggah gambar QRIS<input type="file" accept="image/*" class="hide" onchange="pilihQris(this)"></label></div>
     </div>
+    <div class="card adm"><b>Notifikasi pembayaran QRIS</b>
+      <p class="muted">Aplikasi menerima kabar pembayaran lewat alamat webhook di bawah. Penyedia pembayaran (atau aplikasi pengirim notifikasi) harus mengirim data ke alamat ini. <b>Belum ada yang terhubung sampai diatur di sisi penyedia.</b></p>
+      <label>Alamat webhook (metode POST)<input id="wh_url" readonly></label>
+      <label>Token rahasia (kirim di header x-webhook-token)<input id="wh_token" type="password" readonly></label>
+      <div class="row" style="gap:8px;margin-top:10px;justify-content:flex-start;flex-wrap:wrap"><button class="sm alt" onclick="salinToken()">Salin token</button><button class="sm alt" onclick="tokenBaru()">Buat token baru</button><button class="sm" onclick="tesNotif()">Tes notifikasi</button></div>
+      <p class="muted">Data yang diterima: {"nominal":10000,"pengirim":"Budi","ref":"ABC123"}</p></div>
     <div class="card adm"><b>Cadangan data</b><p class="muted">Unduh semua data stok ke sebuah file.</p><button class="alt" onclick="backup()">Unduh Cadangan</button></div>
     <div class="card"><b>Akun saya</b><div class="muted" id="meInfo"></div>
       <label>Password lama<input id="pw_lama" type="password"></label><label>Password baru (min. 6 karakter)<input id="pw_baru" type="password"></label>
@@ -222,6 +231,12 @@ dialog::backdrop{background:#0008}
   <div style="text-align:right;margin-top:10px"><button class="alt sm" onclick="dlgCari.close()">Tutup</button></div>
 </dialog>
 
+<dialog id="dlgNotif">
+  <b>Pembayaran QRIS masuk</b>
+  <div id="notifList" style="margin-top:8px"></div>
+  <div class="row" style="margin-top:14px;flex-wrap:wrap;justify-content:flex-start;gap:8px"><button class="sm alt" onclick="aktifkanNotif()">🔔 Aktifkan notifikasi browser</button><button class="sm alt" onclick="tandaiDibaca()">Tandai dibaca</button><button class="sm" onclick="$('dlgNotif').close()">Tutup</button></div>
+</dialog>
+
 <dialog id="dlgUser">
   <b>Tambah pengguna</b>
   <label>Nama<input id="u_nama"></label><label>Password (min. 6 karakter)<input id="u_pass" type="password"></label>
@@ -292,7 +307,11 @@ const rp = n => 'Rp ' + (Math.round(n) || 0).toLocaleString('id-ID');
 let items = [], editId = null;
 const dlg = $('dlg'), dlgCari = $('dlgCari'), dlgOrd = $('dlgOrd'), dlgAssign = $('dlgAssign');
 
-function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2800)}
+function toast(m){
+  const d=document.querySelector('dialog[open]');
+  if(d){let e=d.querySelector('.dlgmsg');if(!e){e=document.createElement('div');e.className='dlgmsg';d.insertBefore(e,d.children[1]||null)}e.textContent=m;clearTimeout(e._t);e._t=setTimeout(()=>e.remove(),5000);return}
+  const t=$('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2800)
+}
 
 async function api(url, method='GET', body){
   const r = await fetch(url,{method,headers:{'content-type':'application/json','x-token':localStorage.token||''},body: body?JSON.stringify(body):undefined});
@@ -345,7 +364,7 @@ function tab(k){
   if(sec==='aktivitas') loadAktivitas();
   if(sec==='pengguna') loadPengguna();
   if(sec==='kontak'){kJenis=k==='supplier'?'supplier':'pelanggan';loadKontak()}
-  if(sec==='pengaturan'){renderProfil();$('meInfo').textContent=ME?ME.nama+' · '+ME.role:''}
+  if(sec==='pengaturan'){renderProfil();$('meInfo').textContent=ME?ME.nama+' · '+ME.role:'';if(ME&&ME.role!=='kasir')loadIntegrasi()}
   window.scrollTo(0,0);
 }
 function renderSheet(){
@@ -438,7 +457,7 @@ async function submitLogin(){
   }catch(e){$('lMsg').textContent=e.message}
 }
 function startApp(){
-  $('loginBox').classList.add('hide');applyRole();syncProfil();load();
+  $('loginBox').classList.add('hide');applyRole();syncProfil();load();cekQris();if(!window._qt)window._qt=setInterval(cekQris,15000);
   tab(ME.role==='kasir'?'kasir':'beranda');
 }
 async function boot(){
@@ -464,12 +483,39 @@ async function resetUser(id){
   const p=prompt('Password baru untuk pengguna ini (min. 6 karakter):');if(!p)return;
   try{await api('/api/users/'+id+'/reset','POST',{password:p});toast('Password direset ✅')}catch(e){toast(e.message)}
 }
+let qrisSeen=localStorage.qrisSeen===undefined?null:+localStorage.qrisSeen,lastPoll=null,qrisList=[];
+function bip(){try{const c=new (window.AudioContext||window.webkitAudioContext)(),o=c.createOscillator(),g=c.createGain();o.connect(g);g.connect(c.destination);o.frequency.value=880;g.gain.value=.15;o.start();setTimeout(()=>{o.frequency.value=1175},130);setTimeout(()=>{o.stop();c.close()},340)}catch(e){}}
+async function cekQris(){
+  if(!ME) return;
+  try{
+    const l=await api('/api/qris?n=30');qrisList=l;const top=l.length?l[0].t:0;
+    if(qrisSeen===null){qrisSeen=top;localStorage.qrisSeen=top}
+    if(lastPoll!==null){const baru=l.filter(x=>x.t>lastPoll);if(baru.length){const x=baru[0];bip();toast('💰 QRIS masuk '+rp(x.nominal)+(x.pengirim?' dari '+x.pengirim:''));try{if('Notification' in window&&Notification.permission==='granted')new Notification('QRIS masuk '+rp(x.nominal),{body:x.pengirim||'Maju Bersama'})}catch(e){}}}
+    lastPoll=Math.max(lastPoll||0,top);
+    const un=l.filter(x=>x.t>qrisSeen).length,b=$('notifBadge');b.textContent=un>9?'9+':un;b.classList.toggle('hide',!un);
+  }catch(e){}
+}
+function bukaNotif(){
+  $('notifList').innerHTML=qrisList.map(x=>`<div class="row" style="padding:9px 0;border-top:1px solid var(--line)"><div><b class="pos">${rp(x.nominal)}</b><div class="muted">${esc(x.pengirim||'-')} · ${jam(x.t)}</div></div><span class="badge" style="font-size:11px${x.simulasi?';background:#e4eaf7;color:#334':''}">${x.simulasi?'simulasi':x.matched?'cocok dgn penjualan':'belum dicocokkan'}</span></div>`).join('')||'<p class="muted">Belum ada pembayaran QRIS yang masuk.</p>';
+  $('dlgNotif').showModal();
+}
+function tandaiDibaca(){qrisSeen=qrisList.length?qrisList[0].t:Date.now();localStorage.qrisSeen=qrisSeen;cekQris();toast('Ditandai dibaca')}
+function aktifkanNotif(){
+  if(!('Notification' in window)){toast('Browser ini belum mendukung notifikasi. Notifikasi di dalam aplikasi tetap muncul saat aplikasi terbuka.');return}
+  Notification.requestPermission().then(r=>toast(r==='granted'?'Notifikasi browser aktif ✅':'Izin notifikasi ditolak'))
+}
+async function loadIntegrasi(){
+  try{const r=await api('/api/integrasi');$('wh_url').value=location.origin+'/api/webhook/qris';$('wh_token').value=r.token}catch(e){}
+}
+function salinToken(){navigator.clipboard.writeText($('wh_token').value).then(()=>toast('Token disalin ✅')).catch(()=>toast('Gagal menyalin. Tekan lama pada kolom token lalu salin manual.'))}
+async function tokenBaru(){if(!confirm('Buat token baru? Token lama langsung berhenti berlaku, dan penyedia pembayaran harus diperbarui.'))return;try{const r=await api('/api/integrasi/token','POST');$('wh_token').value=r.token;toast('Token baru dibuat ✅')}catch(e){toast(e.message)}}
+async function tesNotif(){try{await api('/api/qris/simulasi','POST');await cekQris();toast('Tes dikirim. Lihat lonceng di kanan atas.')}catch(e){toast(e.message)}}
 function getProfil(){try{return JSON.parse(localStorage.profil||'{}')}catch(e){return{}}}
 function namaWarung(){return getProfil().warung||localStorage.namaWarung||'Maju Bersama'}
 function applyNama(){
   const P=getProfil();
   document.querySelectorAll('.nmw').forEach(e=>e.textContent=namaWarung());
-  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v13';
+  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v14';
   document.title=namaWarung();
 }
 function renderProfil(){
@@ -632,10 +678,13 @@ async function selesaiKasir(){
         body.bayar=bayar;body.diterima=+$('kTerima').value||0;
         const tot=lines.reduce((a,l)=>{const it=items.find(i=>i.id===l.itemId);return a+(it?hargaUnit(it,l.unit)*l.qty:0)},0);
         if(bayar==='tunai'&&body.diterima&&body.diterima<tot){toast('Uang diterima kurang dari total');return}
-        if(bayar==='qris'&&!confirm('Pembayaran QRIS '+rp(tot)+' sudah masuk? Cek notifikasi di HP / rekening dulu.'))return;
+        if(bayar==='qris'){
+          let cocok=false;try{cocok=(await api('/api/qris?n=30')).some(x=>!x.matched&&!x.simulasi&&x.nominal===tot&&Date.now()-x.t<30*60e3)}catch(e){}
+          if(!cocok&&!confirm('Belum ada pembayaran QRIS '+rp(tot)+' yang terbaca otomatis. Pastikan uangnya sudah masuk di HP/rekening, lalu lanjut?'))return;
+        }
       }
-      await api('/api/checkout','POST',body);
-      toast(kMode==='out'?'Penjualan tercatat ('+(bayar==='qris'?'QRIS':'Tunai')+') ✅':'Barang masuk tercatat ✅');
+      const rc=await api('/api/checkout','POST',body);
+      toast(kMode==='out'?'Penjualan tercatat ('+(bayar==='qris'?'QRIS':'Tunai')+') ✅'+(rc.terdeteksi?' · pembayaran terdeteksi otomatis':''):'Barang masuk tercatat ✅');
     }
     cart=[];$('kTerima').value='';loadKasir();
   }catch(e){toast(e.message);renderKasir()}
@@ -770,6 +819,10 @@ function hitungBeli(){
   $('f_hint').textContent=isi>0?'1 dus = '+isi+' '+$('f_satuan').value+'. Scan barcode dus akan menambah/mengurangi '+isi+' sekaligus.':'';
 }
 async function simpan(){
+  const kd=$('f_kode').value.trim(),kdd=$('f_kodeDus').value.trim();
+  if(kd&&kd===kdd){toast('Barcode satuan dan barcode dus tidak boleh sama. Kosongkan salah satunya atau beri kode berbeda.');return}
+  const isi=+$('f_isi').value,bd=+$('f_beliDus').value,bs=+$('f_beli').value,jd=+$('f_jualDus').value,js=+$('f_jual').value;
+  if(isi>0&&((bd&&bs&&bd<bs)||(jd&&js&&jd<js))&&!confirm('Harga per dus lebih kecil dari harga per satuan. Mungkin ada angka nol yang kurang (mis. 120 seharusnya 120000). Tetap simpan?'))return;
   const body={}; ['nama','kategori','satuan','isi','beliDus','beli','jual','jualDus','kode','kodeDus','stok','min'].forEach(k=>body[k]=$('f_'+k).value);
   body.gudang=Math.round((+$('f_gudangDus').value||0)*(+$('f_isi').value||0));
   try{

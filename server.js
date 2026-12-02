@@ -19,6 +19,7 @@ if (!db.kontak) db.kontak = [];
 if (!db.profil) db.profil = {};
 for (const k of ['sales', 'expenses', 'kategori', 'audit', 'users', 'sessions', 'qris']) if (!db[k]) db[k] = [];
 if (!db.integrasi) db.integrasi = { token: '' };
+if (!db.pendaftaran) db.pendaftaran = { kode: '' };
 // Darurat lupa password pemilik: set RESET_USERS=1 di Railway, deploy, buat akun baru, LALU HAPUS variabelnya.
 if (process.env.RESET_USERS === '1') { db.users = []; db.sessions = []; }
 const save = () => fs.writeFileSync(DB_FILE, JSON.stringify(db));
@@ -35,13 +36,13 @@ function buatSesi(u) {
   db.sessions.push({ h: sha(tok), uid: u.id, exp: Date.now() + 30 * 864e5 }); save(); return tok;
 }
 const gagal = new Map();
-const PUBLIC = new Set(['GET /auth/status', 'POST /auth/login', 'POST /auth/setup', 'POST /webhook/qris']);
+const PUBLIC = new Set(['GET /auth/status', 'POST /auth/login', 'POST /auth/setup', 'POST /auth/daftar', 'POST /webhook/qris']);
 function izin(u, req) {
   if (u.role === 'pemilik') return true;
   const k = req.method + ' ' + req.path.replace(/\/(?=[a-z0-9]*\d)[a-z0-9]{8,}/g, '/:id');
   if (k.startsWith('POST /auth/') || k === 'GET /auth/me') return true;
-  if (u.role === 'admin') return !k.includes(' /users');
-  return ['GET /items', 'GET /kategori', 'GET /sales', 'GET /profil', 'GET /qris'].includes(k) || (k === 'POST /checkout' && !(req.body && req.body.type === 'in'));
+  if (u.role === 'admin') return !k.includes(' /users') && !k.includes(' /pendaftaran');
+  return ['GET /items', 'GET /kategori', 'GET /sales', 'GET /profil', 'GET /qris', 'POST /scan'].includes(k) || (k === 'POST /checkout' && !(req.body && req.body.type === 'in'));
 }
 app.use('/api', (req, res, next) => {
   if (PUBLIC.has(req.method + ' ' + req.path)) return next();
@@ -53,7 +54,7 @@ app.use('/api', (req, res, next) => {
   if (!izin(user, req)) return res.status(403).json({ error: 'Peran ' + user.role + ' tidak punya akses ke fitur ini' });
   next();
 });
-app.get('/api/auth/status', (req, res) => res.json({ setup: db.users.length === 0, kodeSetup: !!PASS }));
+app.get('/api/auth/status', (req, res) => res.json({ setup: db.users.length === 0, kodeSetup: !!PASS, daftarAktif: !!db.pendaftaran.kode }));
 app.post('/api/auth/setup', (req, res) => {
   const b = req.body || {};
   if (db.users.length) return res.status(400).json({ error: 'Akun pemilik sudah dibuat' });
@@ -84,6 +85,33 @@ app.post('/api/auth/password', (req, res) => {
   const h = sha(req.get('x-token') || ''); db.sessions = db.sessions.filter(x => x.uid !== req.user.id || x.h === h);
   save(); res.json({ ok: true });
 });
+// Pendaftaran mandiri: orang yang diberi link mendaftar sendiri dengan kode dari pemilik; akun baru selalu berperan kasir
+app.post('/api/auth/daftar', (req, res) => {
+  const b = req.body || {}, key = 'daftar|' + (req.get('x-forwarded-for') || '').split(',')[0].trim(), g = gagal.get(key), aktif = g && g.until > Date.now();
+  if (aktif && g.n >= 5) return res.status(429).json({ error: 'Terlalu banyak percobaan. Coba lagi beberapa menit lagi.' });
+  const kode = db.pendaftaran.kode;
+  if (!kode) return res.status(403).json({ error: 'Pendaftaran akun sedang ditutup. Hubungi pemilik warung.' });
+  if (sha(String(b.kode || '').trim()) !== sha(kode)) { gagal.set(key, { n: (aktif ? g.n : 0) + 1, until: Date.now() + 10 * 60e3 }); return res.status(403).json({ error: 'Kode pendaftaran salah' }); }
+  const nama = String(b.nama || '').trim().slice(0, 40);
+  if (!nama) return res.status(400).json({ error: 'Nama wajib diisi' });
+  if (String(b.password || '').length < 6) return res.status(400).json({ error: 'Password minimal 6 karakter' });
+  if (db.users.some(u => u.nama.toLowerCase() === nama.toLowerCase())) return res.status(400).json({ error: 'Nama itu sudah dipakai, coba nama lain' });
+  const u = buatUser(nama, b.password, 'kasir'); db.users.push(u);
+  res.json({ token: buatSesi(u), user: { nama: u.nama, role: u.role } });
+});
+app.get('/api/pendaftaran', (req, res) => res.json({ kode: db.pendaftaran.kode }));
+app.post('/api/pendaftaran', (req, res) => {
+  const k = String((req.body || {}).kode || '').trim().slice(0, 30);
+  if (k && k.length < 4) return res.status(400).json({ error: 'Kode minimal 4 karakter (kosongkan untuk menutup pendaftaran)' });
+  db.pendaftaran.kode = k; save(); res.json({ kode: k });
+});
+app.put('/api/users/:id/role', (req, res) => {
+  const u = db.users.find(x => x.id === req.params.id), role = (req.body || {}).role;
+  if (!u) return res.status(404).json({ error: 'Pengguna tidak ada' });
+  if (!['pemilik', 'admin', 'kasir'].includes(role)) return res.status(400).json({ error: 'Peran tidak valid' });
+  if (u.role === 'pemilik' && role !== 'pemilik' && db.users.filter(x => x.role === 'pemilik').length < 2) return res.status(400).json({ error: 'Harus ada minimal satu pemilik' });
+  u.role = role; save(); res.json({ ok: true });
+});
 app.get('/api/users', (req, res) => res.json(db.users.map(u => ({ id: u.id, nama: u.nama, role: u.role }))));
 app.post('/api/users', (req, res) => {
   const b = req.body || {}, nama = String(b.nama || '').trim().slice(0, 40);
@@ -109,7 +137,7 @@ app.post('/api/users/:id/reset', (req, res) => {
 
 // Catatan aktivitas otomatis untuk semua perubahan data yang berhasil
 function audit(aksi, detail, oleh) { db.audit.push({ t: Date.now(), aksi, detail: String(detail || '').slice(0, 200), oleh: String(oleh || '').slice(0, 40) }); if (db.audit.length > 2000) db.audit.splice(0, db.audit.length - 2000); }
-const AKSI = { 'POST /items': 'Tambah barang', 'PUT /items/:id': 'Ubah barang', 'DELETE /items/:id': 'Hapus barang', 'POST /items/:id/move': 'Stok masuk/keluar', 'POST /items/:id/pindah': 'Pindah gudang ke warung', 'POST /checkout': 'Penjualan', 'POST /orders': 'Pesanan gudang dibuat', 'POST /orders/:id/done': 'Pesanan gudang datang', 'DELETE /orders/:id': 'Pesanan dihapus', 'POST /kontak': 'Tambah kontak', 'DELETE /kontak/:id': 'Hapus kontak', 'PUT /profil': 'Ubah profil', 'POST /kategori': 'Tambah kategori', 'DELETE /kategori/:id': 'Hapus kategori', 'POST /pengeluaran': 'Catat pengeluaran', 'DELETE /pengeluaran/:id': 'Hapus pengeluaran', 'POST /auth/login': 'Masuk', 'POST /auth/logout': 'Keluar', 'POST /auth/setup': 'Buat akun pemilik', 'POST /auth/password': 'Ganti password', 'POST /users': 'Tambah pengguna', 'DELETE /users/:id': 'Hapus pengguna', 'POST /users/:id/reset': 'Reset password pengguna', 'POST /webhook/qris': 'Pembayaran QRIS masuk', 'POST /integrasi/token': 'Buat token notifikasi baru', 'POST /qris/simulasi': 'Tes notifikasi QRIS' };
+const AKSI = { 'POST /items': 'Tambah barang', 'PUT /items/:id': 'Ubah barang', 'DELETE /items/:id': 'Hapus barang', 'POST /items/:id/move': 'Stok masuk/keluar', 'POST /items/:id/pindah': 'Pindah gudang ke warung', 'POST /checkout': 'Penjualan', 'POST /orders': 'Pesanan gudang dibuat', 'POST /orders/:id/done': 'Pesanan gudang datang', 'DELETE /orders/:id': 'Pesanan dihapus', 'POST /kontak': 'Tambah kontak', 'DELETE /kontak/:id': 'Hapus kontak', 'PUT /profil': 'Ubah profil', 'POST /kategori': 'Tambah kategori', 'DELETE /kategori/:id': 'Hapus kategori', 'POST /pengeluaran': 'Catat pengeluaran', 'DELETE /pengeluaran/:id': 'Hapus pengeluaran', 'POST /auth/login': 'Masuk', 'POST /auth/logout': 'Keluar', 'POST /auth/setup': 'Buat akun pemilik', 'POST /auth/password': 'Ganti password', 'POST /users': 'Tambah pengguna', 'DELETE /users/:id': 'Hapus pengguna', 'POST /users/:id/reset': 'Reset password pengguna', 'POST /webhook/qris': 'Pembayaran QRIS masuk', 'POST /integrasi/token': 'Buat token notifikasi baru', 'POST /qris/simulasi': 'Tes notifikasi QRIS', 'POST /auth/daftar': 'Daftar akun baru', 'POST /pendaftaran': 'Ubah kode pendaftaran', 'PUT /users/:id/role': 'Ubah peran pengguna' };
 app.use('/api', (req, res, next) => {
   if (req.method === 'GET') return next();
   const j = res.json.bind(res);
@@ -127,6 +155,7 @@ app.use('/api', (req, res, next) => {
 });
 app.get('/api/items', (req, res) => res.json(db.items));
 
+const normNama = x => String(x).toLowerCase().replace(/\s+/g, ' ').trim();
 function clean(b){
   const n=v=>Math.max(0,+v||0), t=v=>String(v==null?'':v).trim();
   const o={nama:t(b.nama),satuan:t(b.satuan)||'pcs',isi:n(b.isi),beliDus:n(b.beliDus),beli:n(b.beli),jual:n(b.jual),jualDus:n(b.jualDus),stok:n(b.stok),gudang:n(b.gudang),min:n(b.min),kode:t(b.kode),kodeDus:t(b.kodeDus),kategori:t(b.kategori)};
@@ -144,6 +173,7 @@ app.post('/api/items',(req,res)=>{
   const o=clean(req.body);
   if(!o.nama) return res.status(400).json({error:'Nama wajib diisi'});
   const e=kodeError(o); if(e) return res.status(400).json({error:e});
+  if(db.items.some(i=>normNama(i.nama)===normNama(o.nama))) return res.status(400).json({error:'Barang bernama "'+o.nama+'" sudah ada. Nama barang harus unik supaya bisa dikenali saat scan.'});
   const item={id:uid(),...o}; db.items.push(item); save(); res.json(item);
 });
 app.put('/api/items/:id',(req,res)=>{
@@ -152,6 +182,7 @@ app.put('/api/items/:id',(req,res)=>{
   const o=clean({...it,...req.body});
   if(!o.nama) return res.status(400).json({error:'Nama wajib diisi'});
   const e=kodeError(o,it.id); if(e) return res.status(400).json({error:e});
+  if(db.items.some(i=>i.id!==it.id&&normNama(i.nama)===normNama(o.nama))) return res.status(400).json({error:'Barang bernama "'+o.nama+'" sudah ada. Nama barang harus unik.'});
   Object.assign(it,o); save(); res.json(it);
 });
 app.delete('/api/items/:id',(req,res)=>{

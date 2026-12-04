@@ -41,19 +41,21 @@ body{padding-bottom:24px}
 #splash small{color:var(--navy);letter-spacing:.04em;animation:blink 1.6s ease-in-out infinite}
 @keyframes pop{from{transform:scale(.82);opacity:0}to{transform:scale(1);opacity:1}}
 @keyframes blink{50%{opacity:.35}}
-.hnav{display:flex;gap:3px;margin-left:auto}
-.hnav button{width:34px;height:34px;padding:0;border:0;border-radius:10px;display:grid;place-items:center;opacity:.72}
-.hnav button.on{background:#ffffff2b;opacity:1}
+.hnav{display:flex;gap:4px;margin-left:auto}
+.hnav button{min-width:58px;height:58px;padding:4px 6px;border:0;border-radius:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;opacity:.8;font-size:12px;font-weight:600;color:#fff;background:transparent}
+.hnav svg{width:28px;height:28px}
+.hl{font-size:12px;line-height:1;font-weight:600}
+.hnav button.on{background:#ffffff33;opacity:1}
 .avatar{width:72px;height:72px;border-radius:50%;background:var(--soft);display:grid;place-items:center;font-size:30px;font-weight:700;color:var(--navy);overflow:hidden;flex:none}
 .avatar img{width:100%;height:100%;object-fit:cover}
-@media(max-width:620px){.top{flex-wrap:wrap}.hnav{width:100%;justify-content:flex-end;margin:0}}
+@media(max-width:620px){.top{flex-wrap:wrap;padding:12px 12px 10px}.top #menuBtn{padding:12px 16px;font-size:16px}.hnav{width:100%;justify-content:space-between;gap:2px;margin:2px 0 0}.hnav button{flex:1;min-width:0;height:62px;padding:4px 0}.hnav svg{width:30px;height:30px}.hl{font-size:11px}.si{padding:16px 10px;font-size:16px}}
 .lcard{background:#fff;border:1px solid var(--line);border-radius:18px;padding:22px;width:min(92vw,380px);text-align:center;box-shadow:0 10px 30px #0b5d3b22}
 .lcard label{text-align:left}
 #loginBox{position:fixed;inset:0;z-index:90;background:radial-gradient(circle at 50% 30%,#fff,#e2f4e8 75%);display:grid;place-items:center;padding:16px;overflow:auto}
 #loginBox.hide{display:none}
 body.kasir .adm{display:none}
 .dlgmsg{position:sticky;top:0;z-index:5;background:#fee2e2;color:#991b1b;border:1px solid #f5b5b5;border-radius:10px;padding:9px 11px;margin:8px 0;font-size:14px}
-.nb{position:absolute;top:-3px;right:-3px;background:#dc2626;color:#fff;border-radius:99px;font-size:10px;min-width:16px;height:16px;line-height:16px;text-align:center;padding:0 3px}
+.nb{position:absolute;top:3px;right:50%;margin-right:-24px;background:#dc2626;color:#fff;border-radius:99px;font-size:10px;min-width:16px;height:16px;line-height:16px;text-align:center;padding:0 3px}
 .chart{display:flex;align-items:flex-end;gap:3px;padding:6px 0 2px}
 .cc{flex:1;display:flex;align-items:flex-end;gap:1px;height:100%;min-width:0}
 .cc i{flex:1;display:block;border-radius:3px 3px 0 0}
@@ -128,15 +130,15 @@ dialog::backdrop{background:#0008}
 <div class="top">
   <button id="menuBtn" onclick="toggleSheet()">☰ Menu</button>
   <img class="logoimg hlogo" alt="">
-  <div class="brand"><b class="nmw">Maju Bersama</b><small id="hsub">Warung Kelontong · v17</small></div>
+  <div class="brand"><b class="nmw">Maju Bersama</b><small id="hsub">Warung Kelontong · v18</small></div>
   <div class="hnav">
-    <button data-t="beranda" class="on" title="Beranda" onclick="tab('beranda')"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10"/><path d="M10 20v-6h4v6"/></svg></button>
-    <button data-t="kasir" title="Kasir" onclick="tab('kasir')"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2.5 3.5h3l2.4 11.5h11.2l2-8.5H6.2"/></svg></button>
-    <button data-t="stok" title="Produk" onclick="tab('produk')"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7z"/><path d="M3.8 7.2 12 12l8.2-4.8M12 12v9.3"/></svg></button>
-    <button data-t="lap" title="Laporan" onclick="tab('lap')"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg></button>
-    <button data-t="pengaturan" title="Profil" onclick="tab('pengaturan')"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.2 3.6-6.5 8-6.5s8 2.3 8 6.5"/></svg></button>
-    <button title="Notifikasi QRIS" onclick="bukaNotif()" style="position:relative"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg><span class="nb hide" id="notifBadge">0</span></button>
-    <button title="Cari" onclick="openCari()"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
+    <button data-t="beranda" class="on" title="Beranda" onclick="tab('beranda')"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10"/><path d="M10 20v-6h4v6"/></svg><span class="hl">Beranda</span></button>
+    <button data-t="kasir" title="Kasir" onclick="tab('kasir')"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2.5 3.5h3l2.4 11.5h11.2l2-8.5H6.2"/></svg><span class="hl">Kasir</span></button>
+    <button data-t="stok" title="Produk" onclick="tab('produk')"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7z"/><path d="M3.8 7.2 12 12l8.2-4.8M12 12v9.3"/></svg><span class="hl">Produk</span></button>
+    <button data-t="lap" title="Laporan" onclick="tab('lap')"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg><span class="hl">Laporan</span></button>
+    <button data-t="pengaturan" title="Profil" onclick="tab('pengaturan')"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.2 3.6-6.5 8-6.5s8 2.3 8 6.5"/></svg><span class="hl">Profil</span></button>
+    <button title="Notifikasi QRIS" onclick="bukaNotif()" style="position:relative"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg><span class="nb hide" id="notifBadge">0</span><span class="hl">Notif</span></button>
+    <button title="Cari" onclick="openCari()"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="hl">Cari</span></button>
   </div>
 </div>
 <div id="toast"></div>
@@ -555,7 +557,7 @@ function namaWarung(){return getProfil().warung||localStorage.namaWarung||'Maju 
 function applyNama(){
   const P=getProfil();
   document.querySelectorAll('.nmw').forEach(e=>e.textContent=namaWarung());
-  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v17';
+  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v18';
   document.title=namaWarung();
 }
 function renderProfil(){

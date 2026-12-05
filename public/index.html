@@ -130,7 +130,7 @@ dialog::backdrop{background:#0008}
 <div class="top">
   <button id="menuBtn" onclick="toggleSheet()">☰ Menu</button>
   <img class="logoimg hlogo" alt="">
-  <div class="brand"><b class="nmw">Maju Bersama</b><small id="hsub">Warung Kelontong · v18</small></div>
+  <div class="brand"><b class="nmw">Maju Bersama</b><small id="hsub">Warung Kelontong · v19</small></div>
   <div class="hnav">
     <button data-t="beranda" class="on" title="Beranda" onclick="tab('beranda')"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10"/><path d="M10 20v-6h4v6"/></svg><span class="hl">Beranda</span></button>
     <button data-t="kasir" title="Kasir" onclick="tab('kasir')"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2.5 3.5h3l2.4 11.5h11.2l2-8.5H6.2"/></svg><span class="hl">Kasir</span></button>
@@ -175,6 +175,17 @@ dialog::backdrop{background:#0008}
       <label>Token rahasia (kirim di header x-webhook-token)<input id="wh_token" type="password" readonly></label>
       <div class="row" style="gap:8px;margin-top:10px;justify-content:flex-start;flex-wrap:wrap"><button class="sm alt" onclick="salinToken()">Salin token</button><button class="sm alt" onclick="tokenBaru()">Buat token baru</button><button class="sm" onclick="tesNotif()">Tes notifikasi</button></div>
       <p class="muted">Data yang diterima: {"nominal":10000,"pengirim":"Budi","ref":"ABC123"}</p></div>
+    <div class="card adm"><b>Data contoh (simulasi)</b>
+      <p class="muted">Isi 5 barang contoh lengkap dengan stok warung dan stok gudang, supaya bisa mencoba Kasir, Scan Gudang, dan Pesanan. Namanya diakhiri "(contoh)" dan masuk kategori "Contoh", jadi gampang dihapus. <b>Transaksi yang dicoba tetap tercatat di Laporan.</b></p>
+      <div class="row" style="gap:8px;justify-content:flex-start;flex-wrap:wrap"><button class="sm" onclick="isiContoh()">Isi 5 barang contoh</button><button class="sm red" onclick="hapusContoh()">Hapus barang contoh</button></div>
+      <details style="margin-top:10px"><summary><b>Cara mencoba</b></summary><ol class="muted" style="padding-left:18px;line-height:1.6">
+        <li><b>Kasir</b>: ketik <i>3 indomie goreng</i> + Enter, pilih Tunai, Selesai.</li>
+        <li><b>Kasir</b>: scan barcode <i>8990000000035</i> dua kali (Aqua), ketik <i>gula pasir</i>, pilih QRIS, Selesai.</li>
+        <li><b>Kasir</b>: scan barcode dus <i>8990000000028</i> (1 dus Indomie diambil dari gudang).</li>
+        <li><b>Produk → Scan Gudang → Barang masuk</b>: ketik <i>aqua</i>, tekan "+ dus" dua kali, Selesai.</li>
+        <li><b>Scan Gudang → Pindah ke warung</b>: ketik <i>rokok</i>, "+ dus", Selesai.</li>
+        <li><b>Menu → Pembelian</b>: pesan 3 dus Gula dan 1 dus Telur, lalu "Barang sudah datang".</li>
+        <li>Lihat hasilnya di <b>Stok</b>, <b>Beranda</b>, <b>Laporan</b>, dan <b>Riwayat Aktivitas</b>.</li></ol></details></div>
     <div class="card adm"><b>Cadangan data</b><p class="muted">Unduh semua data stok ke sebuah file.</p><button class="alt" onclick="backup()">Unduh Cadangan</button></div>
     <div class="card"><b>Akun saya</b><div class="muted" id="meInfo"></div>
       <label>Password lama<input id="pw_lama" type="password"></label><label>Password baru (min. 6 karakter)<input id="pw_baru" type="password"></label>
@@ -552,12 +563,41 @@ async function loadIntegrasi(){
 function salinToken(){navigator.clipboard.writeText($('wh_token').value).then(()=>toast('Token disalin ✅')).catch(()=>toast('Gagal menyalin. Tekan lama pada kolom token lalu salin manual.'))}
 async function tokenBaru(){if(!confirm('Buat token baru? Token lama langsung berhenti berlaku, dan penyedia pembayaran harus diperbarui.'))return;try{const r=await api('/api/integrasi/token','POST');$('wh_token').value=r.token;toast('Token baru dibuat ✅')}catch(e){toast(e.message)}}
 async function tesNotif(){try{await api('/api/qris/simulasi','POST');await cekQris();toast('Tes dikirim. Lihat lonceng di kanan atas.')}catch(e){toast(e.message)}}
+// <contoh>
+const CONTOH=[
+ {nama:'Indomie Goreng (contoh)',satuan:'pcs',isi:40,beliDus:112000,jual:3500,jualDus:140000,stok:24,dus:3,min:12,kode:'8990000000011',kodeDus:'8990000000028'},
+ {nama:'Gula Pasir 1kg (contoh)',satuan:'bungkus',isi:10,beliDus:135000,jual:15000,jualDus:148000,stok:8,dus:2,min:5},
+ {nama:'Aqua 600ml (contoh)',satuan:'botol',isi:24,beliDus:36000,jual:3000,jualDus:66000,stok:12,dus:4,min:10,kode:'8990000000035',kodeDus:'8990000000042'},
+ {nama:'Rokok Mild 16 (contoh)',satuan:'bungkus',isi:10,beliDus:280000,jual:32000,jualDus:315000,stok:4,dus:1,min:5},
+ {nama:'Telur Ayam (contoh)',satuan:'kg',isi:15,beliDus:420000,jual:31000,jualDus:450000,stok:5,dus:2,min:3}];
+async function isiContoh(){
+  try{
+    try{await api('/api/kategori','POST',{nama:'Contoh'})}catch(e){}
+    let ok=0;const lewat=[];
+    for(const c of CONTOH){
+      try{await api('/api/items','POST',{nama:c.nama,kategori:'Contoh',satuan:c.satuan,isi:c.isi,beliDus:c.beliDus,beli:Math.round(c.beliDus/c.isi),jual:c.jual,jualDus:c.jualDus,stok:c.stok,gudang:c.dus*c.isi,min:c.min,kode:c.kode||'',kodeDus:c.kodeDus||''});ok++}
+      catch(e){lewat.push(c.nama.replace(' (contoh)','')+': '+e.message)}
+    }
+    await load();
+    toast(ok+' barang contoh ditambahkan'+(lewat.length?' ('+lewat.length+' dilewati karena '+lewat[0]+')':'')+'. Buka Stok atau Kasir untuk mencoba.');
+  }catch(e){toast(e.message)}
+}
+async function hapusContoh(){
+  if(!confirm('Hapus semua barang yang namanya berakhiran "(contoh)"? Riwayat transaksi yang sudah tercatat tetap ada di Laporan.'))return;
+  try{
+    const its=(await api('/api/items')).filter(i=>/\(contoh\)$/i.test(i.nama.trim()));
+    for(const i of its) await api('/api/items/'+i.id,'DELETE');
+    for(const k of (await api('/api/kategori')).filter(k=>k.nama==='Contoh')) await api('/api/kategori/'+k.id,'DELETE');
+    await load();toast(its.length+' barang contoh dihapus');
+  }catch(e){toast(e.message)}
+}
+// </contoh>
 function getProfil(){try{return JSON.parse(localStorage.profil||'{}')}catch(e){return{}}}
 function namaWarung(){return getProfil().warung||localStorage.namaWarung||'Maju Bersama'}
 function applyNama(){
   const P=getProfil();
   document.querySelectorAll('.nmw').forEach(e=>e.textContent=namaWarung());
-  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v18';
+  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v19';
   document.title=namaWarung();
 }
 function renderProfil(){

@@ -75,6 +75,28 @@ function save() {
 let digabung = 0;
 for (const t of Object.values(root.toko)) for (const i of t.items) { if (+i.gudang > 0) { i.stok = (+i.stok || 0) + (+i.gudang); digabung++; } delete i.gudang; }
 if (digabung || pindahLama) { save(); console.log('Data lama dirapikan (stok gudang digabung: ' + digabung + ', pindah ke warung utama: ' + pindahLama + ')'); }
+// Hapus tuntas data contoh (simulasi) sekali per warung: barang "(contoh)", transaksi, penjualan, pesanan,
+// kategori "Contoh", dan catatan aktivitasnya. Fitur isi contoh sudah dihapus, jadi tidak muncul lagi.
+const isContoh = n => /\(contoh\)\s*$/i.test(String(n || ''));
+let contohDihapus = 0, adaBaru = false;
+for (const t of Object.values(root.toko)) {
+  if (t.contohDihapus) continue;
+  const ids = new Set(t.items.filter(i => isContoh(i.nama)).map(i => i.id)), kena = l => ids.has(l.itemId) || isContoh(l.nama);
+  contohDihapus += ids.size;
+  t.items = t.items.filter(i => !ids.has(i.id));
+  t.tx = t.tx.filter(x => !kena(x));
+  t.sales = t.sales.filter(s => {
+    const sisa = (s.lines || []).filter(l => !kena(l));
+    if (sisa.length === (s.lines || []).length) return true;
+    if (!sisa.length) return false;
+    s.lines = sisa; s.total = sisa.reduce((a, l) => a + (l.harga || 0) * (l.qty || 0), 0); return true;
+  });
+  t.orders = t.orders.filter(o => { o.lines = (o.lines || []).filter(l => !kena(l)); return o.lines.length > 0; });
+  t.kategori = t.kategori.filter(k => k.nama !== 'Contoh');
+  t.audit = t.audit.filter(a => !/\(contoh\)/i.test(a.detail || '') && !(/kategori/i.test(a.aksi) && a.detail === 'Contoh'));
+  t.contohDihapus = true; adaBaru = true;
+}
+if (adaBaru) { save(); console.log('Data contoh dihapus: ' + contohDihapus + ' barang'); }
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
 // ---- Login nama + password, dengan peran: pemilik / admin / kasir ----
@@ -165,7 +187,7 @@ app.post('/api/auth/daftar-warung', (req, res) => {
   if (!warung) return res.status(400).json({ error: 'Nama warung wajib diisi' });
   const c = cekNamaPw(b); if (c.error) return res.status(400).json(c);
   let id; do id = 'w' + crypto.randomBytes(6).toString('hex'); while (root.toko[id]);
-  root.toko[id] = rapikanToko({ profil: { warung, pemilik: c.nama } });
+  root.toko[id] = rapikanToko({ profil: { warung, pemilik: c.nama }, contohDihapus: true });
   const u = { ...buatUser(c.nama, b.password, 'pemilik'), tokoId: id }; root.users.push(u); req.t = root.toko[id];
   catatGagal(key, 60 * 60e3); // dihitung juga yang berhasil: maks 5 warung baru per jam per jaringan
   res.json({ token: buatSesi(u), user: infoUser(u) });

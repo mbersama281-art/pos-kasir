@@ -118,12 +118,14 @@ dialog::backdrop{background:#0008}
 <body>
 <div id="loginBox" class="hide"><div class="lcard">
   <img class="logoimg" alt="" style="width:130px;height:auto"><h2 id="lTitle" style="margin:6px 0 2px">Masuk</h2>
+  <div id="lWarung" class="hide"><label>Nama warung<input id="l_warung" maxlength="80" placeholder="contoh: Warung Bu Sri"></label></div>
   <div id="lSetupCode" class="hide"><label><span id="lKodeLbl">Kode setup</span><input id="l_kode" type="password"></label></div>
-  <label>Nama<input id="l_nama" autocomplete="username"></label>
+  <label>Nama pengguna<input id="l_nama" autocomplete="username"></label>
   <label>Password<input id="l_pass" type="password" autocomplete="current-password" onkeydown="if(event.key==='Enter'&&lMode==='login')submitLogin()"></label>
   <div id="lPass2" class="hide"><label>Ulangi password<input id="l_pass2" type="password" onkeydown="if(event.key==='Enter')submitLogin()"></label></div>
   <button id="lBtn" style="width:100%;margin-top:14px" onclick="submitLogin()">Masuk</button>
-  <p style="margin:12px 0 0;font-size:14px"><a href="#" id="lToDaftar" class="hide" onclick="showLogin('daftar');return false">Belum punya akun? Daftar</a><a href="#" id="lToMasuk" class="hide" onclick="showLogin('login');return false">Sudah punya akun? Masuk</a></p>
+  <p id="lLinks" style="margin:12px 0 0;font-size:14px;line-height:1.8"><a href="#" id="lToWarung" onclick="showLogin('warung');return false">Belum punya akun? Daftarkan warung Anda</a><br><a href="#" id="lToDaftar" onclick="showLogin('daftar');return false">Karyawan? Gabung ke warung pakai kode</a></p>
+  <p style="margin:12px 0 0;font-size:14px"><a href="#" id="lToMasuk" class="hide" onclick="showLogin('login');return false">Sudah punya akun? Masuk</a></p>
   <p id="lMsg" style="color:#b42318;font-size:14px;min-height:20px;margin:8px 0 0"></p>
 </div></div>
 <div id="splash"><img class="logoimg" alt="Maju Bersama"><small>Ketuk untuk masuk</small></div>
@@ -201,7 +203,7 @@ dialog::backdrop{background:#0008}
     <div class="card"><b>Undang orang lain</b>
       <p class="muted">Bagikan link ini ke HP mereka. Mereka mendaftar sendiri lewat tombol "Daftar" di layar masuk memakai kode di bawah, dan akunnya otomatis jadi <b>kasir</b> (peran bisa diubah di daftar bawah). Kosongkan kode untuk menutup pendaftaran.</p>
       <label>Link aplikasi<input id="linkDaftar" readonly></label>
-      <label>Kode pendaftaran (min. 4 karakter)<input id="kodeDaftar" maxlength="30"></label>
+      <label>Kode pendaftaran (min. 6 karakter, beda dengan warung lain)<input id="kodeDaftar" maxlength="30"></label>
       <div class="row" style="gap:8px;margin-top:10px;justify-content:flex-start;flex-wrap:wrap"><button class="sm alt" onclick="salinLink()">Salin link</button><button class="sm alt" onclick="kodeAcak()">Kode acak</button><button class="sm" onclick="simpanKodeDaftar()">Simpan kode</button></div></div>
     <p class="muted">Pemilik: semua fitur. Admin: semua kecuali Pengguna. Kasir: hanya Kasir, Penjualan, dan ganti password sendiri.</p><div id="userList"></div></section>
 
@@ -344,7 +346,7 @@ dialog::backdrop{background:#0008}
 
 <script>
 const $ = id => document.getElementById(id);
-let ME=null,lMode='login',DAFTAR=false;
+let ME=null,lMode='login',KODE_WARUNG=false;
 const rp = n => 'Rp ' + (Math.round(n) || 0).toLocaleString('id-ID');
 let items = [], editId = null;
 const dlg = $('dlg'), dlgCari = $('dlgCari'), dlgOrd = $('dlgOrd'), dlgAssign = $('dlgAssign');
@@ -477,12 +479,13 @@ function applyRole(){
   applyNama();
 }
 function showLogin(mode){
-  lMode=mode;const su=mode==='setup',df=mode==='daftar';
-  $('lTitle').textContent=su?'Buat akun pemilik':df?'Daftar akun baru':'Masuk';
-  $('lKodeLbl').textContent=su?'Kode setup (isi APP_PASSWORD di Railway)':'Kode pendaftaran (tanya pemilik warung)';
-  $('lSetupCode').classList.toggle('hide',!(su||df));$('lPass2').classList.toggle('hide',!(su||df));
-  $('lBtn').textContent=su?'Buat akun & masuk':df?'Daftar & masuk':'Masuk';$('lMsg').textContent='';
-  $('lToDaftar').classList.toggle('hide',!(mode==='login'&&DAFTAR));$('lToMasuk').classList.toggle('hide',!df);
+  lMode=mode;const su=mode==='setup',df=mode==='daftar',wr=mode==='warung',baru=su||df||wr;
+  $('lTitle').textContent=su?'Buat akun pemilik':df?'Gabung ke warung':wr?'Daftarkan warung baru':'Masuk';
+  $('lKodeLbl').textContent=su?'Kode setup (isi APP_PASSWORD di Railway)':wr?'Kode pendaftaran warung (dari pengelola aplikasi)':'Kode pendaftaran (tanya pemilik warung)';
+  $('lWarung').classList.toggle('hide',!wr);
+  $('lSetupCode').classList.toggle('hide',!(su||df||(wr&&KODE_WARUNG)));$('lPass2').classList.toggle('hide',!baru);
+  $('lBtn').textContent=su?'Buat akun & masuk':df?'Gabung & masuk':wr?'Daftarkan warung & masuk':'Masuk';$('lMsg').textContent='';
+  $('lLinks').classList.toggle('hide',mode!=='login');$('lToMasuk').classList.toggle('hide',!baru);
   $('loginBox').classList.remove('hide');
 }
 async function postJson(url,body){
@@ -495,9 +498,9 @@ async function submitLogin(){
     let r;
     if(lMode!=='login'){
       if(pw!==$('l_pass2').value) throw new Error('Password tidak sama');
-      r=await postJson(lMode==='setup'?'/api/auth/setup':'/api/auth/daftar',{kode:$('l_kode').value,nama,password:pw});
+      r=await postJson(lMode==='setup'?'/api/auth/setup':lMode==='warung'?'/api/auth/daftar-warung':'/api/auth/daftar',{kode:$('l_kode').value,warung:$('l_warung').value,nama,password:pw});
     }else r=await postJson('/api/auth/login',{nama,password:pw});
-    localStorage.token=r.token;ME=r.user;['l_pass','l_pass2','l_kode'].forEach(i=>$(i).value='');startApp();
+    lupaWarung();localStorage.token=r.token;ME=r.user;['l_pass','l_pass2','l_kode','l_warung'].forEach(i=>$(i).value='');startApp();
   }catch(e){$('lMsg').textContent=e.message}
 }
 function startApp(){
@@ -506,7 +509,7 @@ function startApp(){
 }
 async function boot(){
   try{
-    const st=await (await fetch('/api/auth/status')).json();DAFTAR=!!st.daftarAktif;
+    const st=await (await fetch('/api/auth/status')).json();KODE_WARUNG=!!st.daftarWarungPakaiKode;
     if(st.setup){showLogin('setup');return}
     const me=localStorage.token?await fetch('/api/auth/me',{headers:{'x-token':localStorage.token}}):null;
     if(!me||!me.ok){showLogin('login');return}
@@ -629,7 +632,7 @@ async function pilihFoto(inp){
   inp.value='';
 }
 async function syncProfil(){
-  try{const p=await api('/api/profil');if(p&&Object.keys(p).length){localStorage.profil=JSON.stringify(p);applyNama()}}catch(e){}
+  try{const p=await api('/api/profil');if(p){localStorage.profil=JSON.stringify(p);applyNama()}}catch(e){}
 }
 function cariList(){const q=$('cq').value.toLowerCase();return PAGES.filter(p=>bolehHal(p)&&(p.n+' '+p.w).toLowerCase().includes(q))}
 function renderCari(){
@@ -637,7 +640,9 @@ function renderCari(){
 }
 function openCari(){$('cq').value='';renderCari();dlgCari.showModal();$('cq').focus()}
 
-async function keluar(){try{await api('/api/auth/logout','POST')}catch(e){}localStorage.removeItem('token');ME=null;location.reload()}
+async function keluar(){try{await api('/api/auth/logout','POST')}catch(e){}localStorage.removeItem('token');lupaWarung();ME=null;location.reload()}
+// Profil disimpan di HP; hapus saat ganti akun supaya nama/QRIS warung lain tidak ikut tampil
+function lupaWarung(){localStorage.removeItem('profil');localStorage.removeItem('namaWarung')}
 async function backup(){
   try{
     const r=await fetch('/api/backup',{headers:{'x-token':localStorage.token||''}});

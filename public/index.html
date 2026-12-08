@@ -330,8 +330,9 @@ dialog::backdrop{background:#0008}
     <label>Harga beli per satuan<input id="f_beli" type="number" inputmode="numeric"></label>
     <label>Harga jual per satuan<input id="f_jual" type="number" inputmode="numeric"></label>
     <label>Harga jual per <span class="nmBesar">dus</span><input id="f_jualDus" type="number" inputmode="numeric"></label>
-    <label>Barcode satuan (opsional)<input id="f_kode" inputmode="numeric" placeholder="kosongkan kalau tidak ada"></label>
-    <label>Barcode <span class="nmBesar">dus</span> (opsional)<input id="f_kodeDus" inputmode="numeric" placeholder="kosongkan kalau tidak ada"></label>
+    <label>Barcode satuan (opsional)<span style="display:flex;gap:6px"><input id="f_kode" inputmode="numeric" placeholder="scan atau ketik" style="flex:1;min-width:0"><button type="button" class="sm alt" style="margin:0" onclick="scanKeForm('f_kode')" title="Scan pakai kamera">📷 Scan</button></span></label>
+    <label>Barcode <span class="nmBesar">dus</span> (opsional)<span style="display:flex;gap:6px"><input id="f_kodeDus" inputmode="numeric" placeholder="scan atau ketik" style="flex:1;min-width:0"><button type="button" class="sm alt" style="margin:0" onclick="scanKeForm('f_kodeDus')" title="Scan pakai kamera">📷 Scan</button></span></label>
+    <div id="f_scanBox" class="hide" style="grid-column:1/-1"><video id="f_video" playsinline muted style="width:100%;border-radius:10px"></video><div class="row" style="margin-top:6px"><span class="muted" id="f_scanInfo">Arahkan kamera ke barcode…</span><button type="button" class="sm alt" onclick="stopScanForm()">Tutup kamera</button></div></div>
     
     
     <label>Stok (satuan kecil)<input id="f_stok" type="number" inputmode="numeric"></label>
@@ -662,7 +663,7 @@ function namaWarung(){return getProfil().warung||localStorage.namaWarung||'Maju 
 function applyNama(){
   const P=getProfil();
   document.querySelectorAll('.nmw').forEach(e=>e.textContent=namaWarung());
-  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v26';
+  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v27';
   document.title=namaWarung();
 }
 function renderProfil(){
@@ -902,6 +903,25 @@ async function toggleCam(){
     },350);
     $('kcambtn').textContent='⏹ Tutup kamera';
   }catch(e){cam=null;toast('Kamera tidak bisa dibuka: '+e.message)}
+}
+// Scan barcode langsung di form barang: hasil scan masuk ke kolom barcode yang dipilih.
+// Alat scan USB/Bluetooth juga bisa: klik kolomnya lalu scan (alat itu mengetik angkanya).
+let fCam=null,fTimer=null;
+async function scanKeForm(field){
+  stopScanForm();
+  if(!('BarcodeDetector' in window)){$(field).focus();toast('Kamera scan belum didukung di browser ini (pakai Chrome Android). Bisa juga klik kolomnya lalu pakai alat scan, atau ketik angkanya.');return}
+  try{
+    fCam=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});
+    const v=$('f_video');v.srcObject=fCam;$('f_scanBox').classList.remove('hide');$('f_scanInfo').textContent='Arahkan kamera ke barcode '+(field==='f_kode'?'satuan':$('f_besar').value)+'…';await v.play();
+    const det=new BarcodeDetector();
+    fTimer=setInterval(async()=>{try{const r=await det.detect(v);if(r[0]&&r[0].rawValue){$(field).value=r[0].rawValue.trim();stopScanForm();if(navigator.vibrate)navigator.vibrate(60);toast('Barcode terbaca: '+$(field).value+' ✅')}}catch(e){}},300);
+  }catch(e){stopScanForm();toast('Kamera tidak bisa dibuka: '+e.message)}
+}
+dlg.addEventListener('close',()=>stopScanForm());
+function stopScanForm(){
+  if(fTimer){clearInterval(fTimer);fTimer=null}
+  if(fCam){fCam.getTracks().forEach(t=>t.stop());fCam=null}
+  const b=$('f_scanBox');if(b)b.classList.add('hide');
 }
 function stopCam(){
   if(camTimer){clearInterval(camTimer);camTimer=null}

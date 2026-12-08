@@ -67,6 +67,11 @@ body.kasir .adm{display:none}
 .tb th:first-child,.tb td:first-child{text-align:left}
 details>summary{cursor:pointer}
 @media print{.top,.noprint,#splash,#loginBox,.hnav{display:none!important}body{background:#fff;padding:0}.card,.stat{box-shadow:none;break-inside:avoid}}
+.struk{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:1.35;color:#000;background:#fff;max-width:300px;margin:0 auto;padding:8px}
+.struk .c{text-align:center}.struk .r{display:flex;justify-content:space-between;gap:6px}.struk hr{border:0;border-top:1px dashed #000;margin:6px 0}.struk .bt{font-size:16px;font-weight:700;text-align:center;border:2px solid #000;margin:6px 0;padding:2px}
+#struk{display:none}
+@media print{body.cetak-struk>*:not(#struk){display:none!important}body.cetak-struk #struk{display:block}body.cetak-struk #struk .struk{max-width:none;padding:0}}
+.batal{opacity:.6}.batal b.pos{text-decoration:line-through}
 .pw{display:block;position:relative}.pw input{padding-right:46px}
 .eye{position:absolute;right:3px;bottom:3px;height:40px;width:42px;background:none;border:0;padding:0;display:grid;place-items:center;border-radius:10px}
 .hlogo{width:46px;height:46px;object-fit:contain;background:#fff;border-radius:50%;padding:3px}
@@ -163,6 +168,9 @@ dialog::backdrop{background:#0008}
       <label>Nama pemilik<input id="p_pemilik"></label><label>Nama warung<input id="p_nama"></label>
       <label>No. HP<input id="p_hp" inputmode="tel"></label><label>Alamat<input id="p_alamat"></label>
       <button style="margin-top:12px" onclick="simpanPengaturan()">Simpan Profil</button></div>
+    <div class="card"><b>Printer struk</b>
+      <p class="muted">Ukuran kertas printer struk yang dipakai di HP/komputer ini.</p>
+      <select id="p_kertas" onchange="localStorage.kertas=this.value;toast('Ukuran kertas disimpan ✅')"><option value="58">58 mm (printer kecil)</option><option value="80">80 mm</option><option value="a4">Kertas biasa (A4)</option></select></div>
     <div class="card adm"><b>Rekening &amp; QRIS</b>
       <p class="muted">Dipakai untuk ditampilkan di Kasir saat pembayaran QRIS. Data ini <b>belum</b> menghubungkan aplikasi ke bank, jadi pembayaran masuk belum terbaca otomatis. Kasir menekan Selesai setelah memastikan uang masuk.</p>
       <label>Nama bank / e-wallet<input id="p_bank" placeholder="contoh: BCA, BRI, DANA"></label>
@@ -239,7 +247,7 @@ dialog::backdrop{background:#0008}
   <section id="tab-stok" class="hide"><h2 class="ptitle">Produk &amp; Stok</h2>
     <input id="cari" placeholder="🔍 Cari barang..." oninput="renderStok()">
     <div class="row" style="margin:10px 0"><span class="muted" id="ringkas"></span>
-      <span><button class="sm alt" onclick="tab('gudang')">📷 Barang Masuk</button> <button class="sm" onclick="openForm()">+ Barang</button></span></div>
+      <span><button class="sm alt" onclick="tab('gudang')">📷 Barang Masuk</button> <button class="sm alt" onclick="tab('kategori')">🗂️ Kategori</button> <button class="sm" onclick="openForm()">+ Barang</button></span></div>
     <div id="list"></div>
   </section>
 
@@ -322,7 +330,7 @@ dialog::backdrop{background:#0008}
 <dialog id="dlg">
   <b id="dlgTitle">Barang</b>
   <label>Nama barang<input id="f_nama"></label>
-  <label>Kategori<select id="f_kategori"></select></label>
+  <label>Kategori<select id="f_kategori" onchange="if(this.value==='__baru')kategoriBaruForm()"></select></label>
   <div class="grid2">
     <label>Satuan kecil<select id="f_satuan"><option>pcs</option><option>bungkus</option><option>botol</option><option>renteng</option><option>kg</option><option>liter</option><option>dus</option></select></label>
     <label>Isi per dus (kosongkan kalau tidak ada dus)<input id="f_isi" type="number" inputmode="numeric" oninput="hitungBeli()"></label>
@@ -426,22 +434,69 @@ async function loadRiwayat(){
 function jam(t){return new Date(t).toLocaleString('id-ID',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Jakarta'})}
 function aktivitasHtml(tx){
   return tx.map(t=>{const o=t.type==='out',amt=(o?t.jual:t.beli)*t.qty;
-    return `<div class="row" style="padding:10px 0;border-top:1px solid var(--line)"><div><b>${o?'Penjualan':'Barang masuk'}</b><div class="muted">${esc(t.nama)} × ${t.qty}</div></div><div style="text-align:right"><b class="${o?'pos':'neg'}">${o?'+':'−'} ${rp(amt)}</b><div class="muted">${jam(t.t)}</div></div></div>`}).join('')||'<p class="muted">Belum ada aktivitas.</p>';
+    return `<div class="row ${t.batal?'batal':''}" style="padding:10px 0;border-top:1px solid var(--line)"><div><b>${o?'Penjualan':'Barang masuk'}${t.batal?' <span class="badge low" style="font-size:11px">dibatalkan</span>':''}</b><div class="muted">${esc(t.nama)} × ${t.qty}</div></div><div style="text-align:right"><b class="${o?'pos':'neg'}">${o?'+':'−'} ${rp(amt)}</b><div class="muted">${jam(t.t)}</div></div></div>`}).join('')||'<p class="muted">Belum ada aktivitas.</p>';
 }
 async function loadPenjualan(){
   try{
-    const ss=await api('/api/sales?n=100');
-    $('penjList').innerHTML=ss.map(s=>`<div class="row" style="padding:10px 0;border-top:1px solid var(--line)"><div><b>${s.lines.map(l=>l.qty+' '+(l.unit==='dus'?'dus':esc(l.satuan))+' '+esc(l.nama)).join(', ')}</b><div class="muted">${jam(s.t)} • <span class="badge" style="font-size:11px">${s.bayar==='qris'?'QRIS':'Tunai'}</span></div></div><b class="pos">${rp(s.total)}</b></div>`).join('')||'<p class="muted">Belum ada penjualan.</p>';
+    penjualan=await api('/api/sales?n=100');
+    const bisaBatal=ME&&ME.role!=='kasir';
+    $('penjList').innerHTML=penjualan.map(s=>`<div class="${s.batal?'batal':''}" style="padding:10px 0;border-top:1px solid var(--line)"><div class="row"><div><b>${s.lines.map(l=>l.qty+' '+(l.unit==='dus'?'dus':esc(l.satuan))+' '+esc(l.nama)).join(', ')}</b><div class="muted">${esc(noStruk(s))} • ${jam(s.t)} • <span class="badge" style="font-size:11px">${s.bayar==='qris'?'QRIS':'Tunai'}</span>${s.kasir?' • '+esc(s.kasir):''}</div></div><b class="pos">${rp(s.total)}</b></div>
+      ${s.batal?`<div class="muted" style="color:#991b1b">❌ Dibatalkan ${jam(s.batal.t)}${s.batal.oleh?' oleh '+esc(s.batal.oleh):''}${s.batal.alasan?' · Alasan: '+esc(s.batal.alasan):''} · stok sudah dikembalikan</div>`:''}
+      <div class="row" style="justify-content:flex-end;gap:6px;margin-top:6px"><button class="sm alt" onclick="lihatStruk('${s.id}')">🧾 Struk</button>${bisaBatal&&!s.batal?`<button class="sm red" onclick="batalJual('${s.id}')">Batalkan</button>`:''}</div></div>`).join('')||'<p class="muted">Belum ada penjualan.</p>';
   }catch(e){toast(e.message)}
 }
-let kats=[];
+let kats=[],penjualan=[],strukAktif=null;
+function noStruk(s){return '#'+(s.no||String(s.id).slice(-6).toUpperCase())}
+function strukHtml(s){
+  const P=getProfil(),tgl=new Date(s.t).toLocaleString('id-ID',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Jakarta'});
+  const baris=s.lines.map(l=>`<div>${esc(l.nama)}</div><div class="r"><span>${l.qty} ${l.unit==='dus'?'dus':esc(l.satuan)} x ${rp(l.harga).replace('Rp ','')}</span><span>${rp(l.harga*l.qty).replace('Rp ','')}</span></div>`).join('');
+  const kembali=s.bayar==='tunai'&&s.diterima>=s.total?`<div class="r"><span>Tunai</span><span>${rp(s.diterima)}</span></div><div class="r"><span>Kembali</span><span>${rp(s.diterima-s.total)}</span></div>`:`<div class="r"><span>Bayar</span><span>${s.bayar==='qris'?'QRIS':'Tunai'}</span></div>`;
+  return `<div class="struk"><div class="c"><b style="font-size:14px">${esc(P.warung||namaWarung())}</b>${P.alamat?'<div>'+esc(P.alamat)+'</div>':''}${P.hp?'<div>'+esc(P.hp)+'</div>':''}</div><hr>
+    <div class="r"><span>No ${esc(noStruk(s))}</span><span>${esc(tgl)}</span></div>${s.kasir?'<div>Kasir: '+esc(s.kasir)+'</div>':''}<hr>
+    ${s.batal?'<div class="bt">DIBATALKAN</div>':''}${baris}<hr>
+    <div class="r" style="font-weight:700;font-size:14px"><span>TOTAL</span><span>${rp(s.total)}</span></div>${kembali}<hr>
+    ${s.batal?'<div class="c">Batal '+esc(jam(s.batal.t))+(s.batal.alasan?'<br>Alasan: '+esc(s.batal.alasan):'')+'</div>':'<div class="c">Terima kasih atas kunjungannya 🙏</div>'}</div>`;
+}
+function tampilStruk(s,judul){strukAktif=s;$('sTitle').textContent=judul||'Struk '+noStruk(s);$('sPrev').innerHTML=strukHtml(s);dlgStruk.showModal()}
+function lihatStruk(id){const s=penjualan.find(x=>x.id===id);if(s)tampilStruk(s)}
+function cetakStruk(){
+  if(!strukAktif)return;
+  const k=localStorage.kertas||'58',pg=document.createElement('style');
+  pg.textContent=k==='a4'?'@page{margin:12mm}':'@page{size:'+k+'mm auto;margin:2mm}';
+  $('struk').innerHTML=strukHtml(strukAktif);document.head.appendChild(pg);document.body.classList.add('cetak-struk');
+  const beres=()=>{document.body.classList.remove('cetak-struk');pg.remove();window.removeEventListener('afterprint',beres)};
+  window.addEventListener('afterprint',beres);dlgStruk.close();setTimeout(()=>window.print(),50);
+}
+async function batalJual(id){
+  const s=penjualan.find(x=>x.id===id);if(!s)return;
+  const alasan=prompt('Batalkan penjualan '+noStruk(s)+' sebesar '+rp(s.total)+'?\n\nStok barangnya dikembalikan seperti sebelum dijual, dan penjualan ini tidak dihitung lagi di laporan. Tercatat di Riwayat Aktivitas.\n\nTulis alasannya (contoh: salah input, pembeli batal):');
+  if(alasan===null)return;
+  try{await api('/api/sales/'+id+'/batal','POST',{alasan});toast('Penjualan dibatalkan, stok dikembalikan ✅');loadPenjualan()}catch(e){toast(e.message)}
+}
 async function loadKategori(){
   try{
     kats=await api('/api/kategori');items=await api('/api/items');
-    $('katList').innerHTML=kats.map(k=>`<div class="card"><div class="row"><div><b>${esc(k.nama)}</b><div class="muted">${items.filter(i=>i.kategori===k.nama).length} barang</div></div><button class="sm red" onclick="hapusKategori('${k.id}')">Hapus</button></div></div>`).join('')||'<p class="muted" style="text-align:center">Belum ada kategori.</p>';
+    $('katList').innerHTML=kats.map(k=>`<div class="card"><div class="row"><div><b>${esc(k.nama)}</b><div class="muted">${items.filter(i=>i.kategori===k.nama).length} barang</div></div><div class="row" style="gap:6px"><button class="sm alt" onclick="ubahKategori('${k.id}')">Ubah</button><button class="sm red" onclick="hapusKategori('${k.id}')">Hapus</button></div></div></div>`).join('')||'<p class="muted" style="text-align:center">Belum ada kategori.</p>';
   }catch(e){toast(e.message)}
 }
 async function tambahKategori(){const n=prompt('Nama kategori baru? (contoh: Rokok, Sembako, Minuman)');if(!n)return;try{await api('/api/kategori','POST',{nama:n});loadKategori()}catch(e){toast(e.message)}}
+async function ubahKategori(id){const k=kats.find(x=>x.id===id);if(!k)return;const n=prompt('Ganti nama kategori "'+k.nama+'" menjadi:',k.nama);if(!n||n.trim()===k.nama)return;try{await api('/api/kategori/'+id,'PUT',{nama:n});toast('Kategori diubah ✅');loadKategori()}catch(e){toast(e.message)}}
+function isiPilihanKategori(pilih){
+  const sel=$('f_kategori');
+  if(pilih&&!kats.some(k=>k.nama===pilih)) kats=kats.concat([{id:'',nama:pilih}]);
+  sel.innerHTML='<option value="">— tanpa kategori —</option>'+kats.map(k=>`<option>${esc(k.nama)}</option>`).join('')+'<option value="__baru">＋ Tambah kategori baru…</option>';
+  sel.value=pilih||'';sel.dataset.lama=sel.value;
+}
+async function kategoriBaruForm(){
+  const sel=$('f_kategori'),n=(prompt('Nama kategori baru? (contoh: Rokok, Sembako, Minuman)')||'').trim();
+  if(!n){sel.value=sel.dataset.lama||'';return}
+  try{
+    const ada=kats.find(k=>k.nama.toLowerCase()===n.toLowerCase());
+    const k=ada||await api('/api/kategori','POST',{nama:n});
+    kats=await api('/api/kategori').catch(()=>kats.concat([k]));
+    isiPilihanKategori(k.nama);toast('Kategori "'+k.nama+'" dipilih ✅');
+  }catch(e){toast(e.message);sel.value=sel.dataset.lama||''}
+}
 async function hapusKategori(id){if(!confirm('Hapus kategori ini? Barang di dalamnya jadi tanpa kategori.'))return;try{await api('/api/kategori/'+id,'DELETE');loadKategori()}catch(e){toast(e.message)}}
 async function loadKeuangan(){
   try{
@@ -600,7 +655,7 @@ function namaWarung(){return getProfil().warung||localStorage.namaWarung||'Maju 
 function applyNama(){
   const P=getProfil();
   document.querySelectorAll('.nmw').forEach(e=>e.textContent=namaWarung());
-  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v20';
+  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v21';
   document.title=namaWarung();
 }
 function renderProfil(){
@@ -609,7 +664,7 @@ function renderProfil(){
   $('pf_nm').textContent=P.pemilik||'Pemilik';
   $('pf_sub').textContent=namaWarung()+(P.hp?' · '+P.hp:'');
   $('p_pemilik').value=P.pemilik||'';$('p_nama').value=namaWarung();$('p_hp').value=P.hp||'';$('p_alamat').value=P.alamat||'';
-  $('p_bank').value=P.bank||'';$('p_rek').value=P.rekening||'';$('p_an').value=P.atasNama||'';
+  $('p_kertas').value=localStorage.kertas||'58';$('p_bank').value=P.bank||'';$('p_rek').value=P.rekening||'';$('p_an').value=P.atasNama||'';
   $('qrPrev').innerHTML=P.qris?`<img src="${P.qris}" alt="QRIS" style="max-width:240px;width:100%;border-radius:10px;border:1px solid var(--line)">`:'<span class="muted">Belum ada gambar QRIS</span>';
 }
 async function simpanProfil(P,pesan){
@@ -816,6 +871,7 @@ async function selesaiKasir(){
       }
       const rc=await api('/api/checkout','POST',body);
       toast(kMode==='out'?'Penjualan tercatat ('+(bayar==='qris'?'QRIS':'Tunai')+') ✅'+(rc.terdeteksi?' · pembayaran terdeteksi otomatis':''):'Barang masuk tercatat ✅');
+      if(kMode==='out'&&rc.sale) tampilStruk(rc.sale,(rc.terdeteksi?'Pembayaran terdeteksi ✅ ':'Penjualan tercatat ✅ ')+noStruk(rc.sale));
     }
     cart=[];$('kTerima').value='';loadKasir();
   }catch(e){toast(e.message);renderKasir()}
@@ -932,7 +988,7 @@ function openForm(id, pre){
   const it = id ? items.find(i=>i.id===id) : (pre||{});
   $('dlgTitle').textContent = id?'Edit barang':'Tambah barang';
   const set=(k,v)=>$('f_'+k).value=v==null||v===0?'':v;
-  $('f_kategori').innerHTML='<option value="">— tanpa kategori —</option>'+kats.map(k=>`<option>${esc(k.nama)}</option>`).join('');$('f_kategori').value=it.kategori||'';$('f_nama').value=it.nama||''; $('f_satuan').value=it.satuan||'pcs';
+  isiPilihanKategori(it.kategori||'');$('f_nama').value=it.nama||''; $('f_satuan').value=it.satuan||'pcs';
   ['isi','beliDus','beli','jual','jualDus','kode','kodeDus','min'].forEach(k=>set(k,it[k]));
   $('f_stok').value = it.stok??''; $('f_gudangDus').value = '';
   $('btnDel').style.display = id?'':'none';
@@ -948,6 +1004,7 @@ async function simpan(){
   if(kd&&kd===kdd){toast('Barcode satuan dan barcode dus tidak boleh sama. Kosongkan salah satunya atau beri kode berbeda.');return}
   const isi=+$('f_isi').value,bd=+$('f_beliDus').value,bs=+$('f_beli').value,jd=+$('f_jualDus').value,js=+$('f_jual').value;
   if(isi>0&&((bd&&bs&&bd<bs)||(jd&&js&&jd<js))&&!confirm('Harga per dus lebih kecil dari harga per satuan. Mungkin ada angka nol yang kurang (mis. 120 seharusnya 120000). Tetap simpan?'))return;
+  if($('f_kategori').value==='__baru')$('f_kategori').value='';
   const body={}; ['nama','kategori','satuan','isi','beliDus','beli','jual','jualDus','kode','kodeDus','stok','min'].forEach(k=>body[k]=$('f_'+k).value);
   body.gudang=Math.round((+$('f_gudangDus').value||0)*(+$('f_isi').value||0));
   try{
@@ -1058,5 +1115,11 @@ const LOGO='data:image/webp;base64,UklGRgIeAQBXRUJQVlA4WAoAAAAQAAAABwIA1QEAQUxQS
   sp.onclick=tutup;setTimeout(tutup,2800);
 })();
 </script>
+<div id="struk"></div>
+<dialog id="dlgStruk">
+  <b id="sTitle">Struk</b>
+  <div id="sPrev" style="border:1px solid var(--line);border-radius:10px;margin-top:10px;max-height:60vh;overflow:auto"></div>
+  <div style="text-align:right;margin-top:14px"><button class="alt" onclick="dlgStruk.close()">Tutup</button> <button onclick="cetakStruk()">🖨 Cetak struk</button></div>
+</dialog>
 </body>
 </html>

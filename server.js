@@ -107,16 +107,16 @@ function izin(u, req) {
 }
 // Catatan aktivitas per warung
 function audit(t, aksi, detail, oleh) { if (!t) return; t.audit.push({ t: Date.now(), aksi, detail: String(detail || '').slice(0, 200), oleh: String(oleh || '').slice(0, 40) }); if (t.audit.length > 2000) t.audit.splice(0, t.audit.length - 2000); }
-const AKSI = { 'POST /items': 'Tambah barang', 'PUT /items/:id': 'Ubah barang', 'DELETE /items/:id': 'Hapus barang', 'POST /items/:id/move': 'Stok masuk/keluar', 'POST /checkout': 'Penjualan', 'POST /orders': 'Pesanan gudang dibuat', 'POST /orders/:id/done': 'Pesanan gudang datang', 'DELETE /orders/:id': 'Pesanan dihapus', 'POST /kontak': 'Tambah kontak', 'DELETE /kontak/:id': 'Hapus kontak', 'PUT /profil': 'Ubah profil', 'POST /kategori': 'Tambah kategori', 'DELETE /kategori/:id': 'Hapus kategori', 'POST /pengeluaran': 'Catat pengeluaran', 'DELETE /pengeluaran/:id': 'Hapus pengeluaran', 'POST /auth/login': 'Masuk', 'POST /auth/logout': 'Keluar', 'POST /auth/setup': 'Buat akun pemilik', 'POST /auth/daftar-warung': 'Warung didaftarkan', 'POST /auth/password': 'Ganti password', 'POST /users': 'Tambah pengguna', 'DELETE /users/:id': 'Hapus pengguna', 'POST /users/:id/reset': 'Reset password pengguna', 'POST /webhook/qris': 'Pembayaran QRIS masuk', 'POST /integrasi/token': 'Buat token notifikasi baru', 'POST /qris/simulasi': 'Tes notifikasi QRIS', 'POST /auth/daftar': 'Daftar akun baru', 'POST /pendaftaran': 'Ubah kode pendaftaran', 'PUT /users/:id/role': 'Ubah peran pengguna' };
+const AKSI = { 'POST /items': 'Tambah barang', 'PUT /items/:id': 'Ubah barang', 'DELETE /items/:id': 'Hapus barang', 'POST /items/:id/move': 'Stok masuk/keluar', 'POST /checkout': 'Penjualan', 'POST /orders': 'Pesanan gudang dibuat', 'POST /orders/:id/done': 'Pesanan gudang datang', 'DELETE /orders/:id': 'Pesanan dihapus', 'POST /kontak': 'Tambah kontak', 'DELETE /kontak/:id': 'Hapus kontak', 'PUT /profil': 'Ubah profil', 'POST /kategori': 'Tambah kategori', 'DELETE /kategori/:id': 'Hapus kategori', 'PUT /kategori/:id': 'Ubah kategori', 'POST /sales/:id/batal': 'Transaksi dibatalkan', 'POST /pengeluaran': 'Catat pengeluaran', 'DELETE /pengeluaran/:id': 'Hapus pengeluaran', 'POST /auth/login': 'Masuk', 'POST /auth/logout': 'Keluar', 'POST /auth/setup': 'Buat akun pemilik', 'POST /auth/daftar-warung': 'Warung didaftarkan', 'POST /auth/password': 'Ganti password', 'POST /users': 'Tambah pengguna', 'DELETE /users/:id': 'Hapus pengguna', 'POST /users/:id/reset': 'Reset password pengguna', 'POST /webhook/qris': 'Pembayaran QRIS masuk', 'POST /integrasi/token': 'Buat token notifikasi baru', 'POST /qris/simulasi': 'Tes notifikasi QRIS', 'POST /auth/daftar': 'Daftar akun baru', 'POST /pendaftaran': 'Ubah kode pendaftaran', 'PUT /users/:id/role': 'Ubah peran pengguna' };
 // Catat otomatis semua perubahan yang berhasil. Kunci dihitung di sini: req.path masih tanpa awalan /api.
 app.use('/api', (req, res, next) => {
   if (req.method === 'GET') return next();
   const key = req.method + ' ' + req.path.replace(/\/(?=[a-z0-9]*\d)[a-z0-9]{8,}/g, '/:id'), j = res.json.bind(res);
   res.json = b => {
-    if ((res.statusCode || 200) < 400) {
+    if ((res.statusCode || 200) < 400 && !res.locals.sudahDicatat) {
       let aksi = AKSI[key] || key;
       if (key === 'POST /checkout' && req.body && req.body.type === 'in') aksi = 'Barang masuk';
-      audit(als.getStore() || req.t, aksi, (req.body && (req.body.nama || req.body.keterangan)) || (b && b.total != null ? 'Rp ' + b.total + ' · ' + (b.bayar === 'qris' ? 'QRIS' : 'Tunai') : ''), req.user ? req.user.nama : String((req.body && req.body.nama) || ''));
+      audit(als.getStore() || req.t, aksi, (req.body && (req.body.nama || req.body.keterangan)) || (b && b.total != null ? (b.sale && b.sale.no ? 'Struk #' + b.sale.no + ' · ' : '') + 'Rp ' + b.total + ' · ' + (b.bayar === 'qris' ? 'QRIS' : 'Tunai') : ''), req.user ? req.user.nama : String((req.body && req.body.nama) || ''));
       save();
     }
     return j(b);
@@ -281,7 +281,7 @@ app.delete('/api/items/:id',(req,res)=>{
 function snap(){return {s:T().items.map(i=>[i.id,i.stok]),t:T().tx.length}}
 function restore(x){x.s.forEach(([id,st])=>{const i=T().items.find(z=>z.id===id);if(i)i.stok=st});T().tx.length=x.t}
 // Stok cuma satu, disimpan dalam satuan kecil. Jual/masuk per dus = isi x satuan.
-function applyMove(type,it,unit,qty){
+function applyMove(type,it,unit,qty,saleId){
   if(unit==='dus'&&!(it.isi>0)) throw new Error(it.nama+': isi per dus belum diisi');
   const base=unit==='dus'?qty*it.isi:qty;
   if(type==='out'){
@@ -289,7 +289,7 @@ function applyMove(type,it,unit,qty){
     it.stok-=base;
   } else it.stok+=base;
   const jual=unit==='dus'?(it.jualDus||it.jual*it.isi)/it.isi:it.jual;
-  T().tx.push({id:uid(),t:Date.now(),itemId:it.id,nama:it.nama,type,qty:base,jual,beli:it.beli});
+  T().tx.push({id:uid(),t:Date.now(),itemId:it.id,nama:it.nama,type,qty:base,jual,beli:it.beli,...(saleId?{saleId}:{})});
 }
 app.post('/api/items/:id/move',(req,res)=>{
   const it=T().items.find(i=>i.id===req.params.id);
@@ -310,19 +310,48 @@ app.post('/api/checkout',(req,res)=>{
     if(!it) return res.status(400).json({error:'Ada barang yang sudah dihapus'});
     if(l.unit==='dus'&&!(it.isi>0)) return res.status(400).json({error:it.nama+': isi per dus belum diisi'});
   }
-  const sn=snap();
-  try{ for(const l of lines) applyMove(type,T().items.find(i=>i.id===l.itemId),l.unit,l.qty); }
+  const sn=snap(), saleId=type==='out'?uid():'';
+  try{ for(const l of lines) applyMove(type,T().items.find(i=>i.id===l.itemId),l.unit,l.qty,saleId); }
   catch(e){ restore(sn); return res.status(400).json({error:e.message}); }
   let total=0; const bayar=req.body.bayar==='qris'?'qris':'tunai';
   if(type==='out'){
-    const sl=lines.map(l=>{const it=T().items.find(i=>i.id===l.itemId);const harga=l.unit==='dus'?(it.jualDus||it.jual*it.isi):it.jual;total+=harga*l.qty;return{itemId:it.id,nama:it.nama,unit:l.unit,satuan:it.satuan,qty:l.qty,harga}});
-    const sale={id:uid(),t:Date.now(),bayar,total,diterima:+req.body.diterima||0,lines:sl};
+    const sl=lines.map(l=>{const it=T().items.find(i=>i.id===l.itemId);const harga=l.unit==='dus'?(it.jualDus||it.jual*it.isi):it.jual;total+=harga*l.qty;return{itemId:it.id,nama:it.nama,unit:l.unit,satuan:it.satuan,qty:l.qty,base:l.unit==='dus'?l.qty*it.isi:l.qty,harga}});
+    const no=T().sales.reduce((m,x)=>Math.max(m,x.no||0),0)+1;
+    const sale={id:saleId,no,t:Date.now(),bayar,total,diterima:+req.body.diterima||0,kasir:req.user?req.user.nama:'',lines:sl};
     // QRIS: cocokkan otomatis dengan pembayaran masuk (nominal sama, 30 menit terakhir, bukan simulasi)
     if(bayar==='qris'){const q=T().qris.find(x=>!x.matched&&!x.simulasi&&x.nominal===total&&Date.now()-x.t<30*60e3);if(q){q.matched=true;q.saleId=sale.id;sale.qrisId=q.id;}}
     T().sales.push(sale);
   }
-  save(); res.json({ok:true,total,bayar,terdeteksi:type==='out'&&bayar==='qris'&&!!(T().sales[T().sales.length-1]||{}).qrisId});
+  const sale=type==='out'?T().sales[T().sales.length-1]:null;
+  save(); res.json({ok:true,total,bayar,terdeteksi:!!(sale&&sale.qrisId),sale});
 });
+// Batalkan penjualan: stok dikembalikan persis seperti sebelum dijual, dan tidak dihitung lagi di laporan.
+// Hanya pemilik/admin (kasir ditolak oleh izin()). Selalu dicatat di Riwayat Aktivitas lengkap dengan alasannya.
+app.post('/api/sales/:id/batal',(req,res)=>{
+  const s=T().sales.find(x=>x.id===req.params.id);
+  if(!s) return res.status(404).json({error:'Transaksi tidak ditemukan'});
+  if(s.batal) return res.status(400).json({error:'Transaksi ini sudah dibatalkan sebelumnya'});
+  const alasan=String((req.body||{}).alasan||'').trim().slice(0,100);
+  // transaksi stok milik penjualan ini (data lama belum punya saleId: cocokkan barang & waktunya)
+  let txs=T().tx.filter(t=>t.saleId===s.id);
+  if(!txs.length){const ids=new Set(s.lines.map(l=>l.itemId));txs=T().tx.filter(t=>t.type==='out'&&!t.batal&&!t.saleId&&ids.has(t.itemId)&&t.t<=s.t&&s.t-t.t<5000);}
+  const hilang=[];
+  for(const l of s.lines){
+    const it=T().items.find(i=>i.id===l.itemId);
+    if(!it){hilang.push(l.nama);continue}
+    const tx=txs.find(t=>t.itemId===l.itemId&&!t._pakai);
+    const base=tx?tx.qty:(l.base!=null?l.base:(l.unit==='dus'?l.qty*(it.isi||0):l.qty));
+    if(tx) tx._pakai=true;
+    it.stok+=base;
+  }
+  txs.forEach(t=>{delete t._pakai;t.batal=true});
+  s.batal={t:Date.now(),oleh:req.user?req.user.nama:'',alasan};
+  const nomor=s.no?'#'+s.no:'#'+s.id.slice(-6).toUpperCase();
+  audit(T(),'Transaksi dibatalkan','Struk '+nomor+' · '+jamWib(s.t)+' · Rp '+s.total+' · Alasan: '+(alasan||'-')+' · stok dikembalikan'+(hilang.length?' (kecuali barang terhapus: '+hilang.join(', ')+')':'')+' · '+s.lines.map(l=>l.qty+' '+(l.unit==='dus'?'dus':l.satuan)+' '+l.nama).join(', '),req.user?req.user.nama:'');
+  res.locals.sudahDicatat=true;
+  save(); res.json(s);
+});
+function jamWib(t){const d=new Date(t+(+process.env.TZ_OFFSET_HOURS||7)*36e5);return d.toISOString().slice(0,16).replace('T',' ')}
 
 app.get('/api/report', (req, res) => {
   // hari dihitung pakai zona waktu WIB (UTC+7), ubah lewat TZ_OFFSET_HOURS kalau perlu
@@ -330,7 +359,7 @@ app.get('/api/report', (req, res) => {
   const dayStart = t => Math.floor((t + OFF) / 864e5) * 864e5 - OFF;
   const start = dayStart(Date.now());
   const week = start - 6 * 864e5;
-  const out = T().tx.filter(t => t.type === 'out');
+  const out = T().tx.filter(t => t.type === 'out' && !t.batal);
   const sum = list => ({
     omzet: list.reduce((a, t) => a + t.jual * t.qty, 0),
     untung: list.reduce((a, t) => a + (t.jual - t.beli) * t.qty, 0),
@@ -344,7 +373,7 @@ app.get('/api/report', (req, res) => {
     harian.push({ tgl: new Date(a + OFF).toISOString().slice(0, 10), ...sum(out.filter(t => t.t >= a && t.t < e)) });
   }
   const dm = new Date(Date.now() + OFF), mulaiBulan = Date.UTC(dm.getUTCFullYear(), dm.getUTCMonth(), 1) - OFF;
-  const sh = T().sales.filter(x => x.t >= start);
+  const sh = T().sales.filter(x => x.t >= start && !x.batal);
   const sb = c => sh.filter(x => x.bayar === c).reduce((a, x) => a + x.total, 0);
   res.json({
     bayarHariIni: { tunai: sb('tunai'), qris: sb('qris') }, transaksiHariIni: sh.length,
@@ -474,10 +503,26 @@ app.post('/api/kategori', (req, res) => {
   if (T().kategori.some(k => k.nama.toLowerCase() === n.toLowerCase())) return res.status(400).json({ error: 'Kategori itu sudah ada' });
   const k = { id: uid(), nama: n }; T().kategori.push(k); save(); res.json(k);
 });
+app.put('/api/kategori/:id', (req, res) => {
+  const k = T().kategori.find(x => x.id === req.params.id);
+  if (!k) return res.status(404).json({ error: 'Kategori tidak ditemukan' });
+  const n = String((req.body || {}).nama || '').trim().slice(0, 50);
+  if (!n) return res.status(400).json({ error: 'Nama kategori wajib diisi' });
+  if (T().kategori.some(x => x.id !== k.id && x.nama.toLowerCase() === n.toLowerCase())) return res.status(400).json({ error: 'Kategori itu sudah ada' });
+  const lama = k.nama, jml = T().items.filter(i => i.kategori === lama).length;
+  T().items.forEach(i => { if (i.kategori === lama) i.kategori = n; });
+  k.nama = n;
+  audit(T(), 'Ubah kategori', lama + ' → ' + n + ' (' + jml + ' barang ikut pindah)', req.user ? req.user.nama : ''); res.locals.sudahDicatat = true;
+  save(); res.json(k);
+});
 app.delete('/api/kategori/:id', (req, res) => {
   const k = T().kategori.find(x => x.id === req.params.id);
-  if (k) T().items.forEach(i => { if (i.kategori === k.nama) i.kategori = ''; });
-  T().kategori = T().kategori.filter(x => x.id !== req.params.id); save(); res.json({ ok: true });
+  if (!k) return res.status(404).json({ error: 'Kategori tidak ditemukan' });
+  const jml = T().items.filter(i => i.kategori === k.nama).length;
+  T().items.forEach(i => { if (i.kategori === k.nama) i.kategori = ''; });
+  T().kategori = T().kategori.filter(x => x.id !== req.params.id);
+  audit(T(), 'Hapus kategori', k.nama + (jml ? ' (' + jml + ' barang jadi tanpa kategori)' : ''), req.user ? req.user.nama : ''); res.locals.sudahDicatat = true;
+  save(); res.json({ ok: true });
 });
 app.get('/api/pengeluaran', (req, res) => res.json(T().expenses.slice(-100).reverse()));
 app.post('/api/pengeluaran', (req, res) => {
@@ -491,7 +536,7 @@ app.delete('/api/pengeluaran/:id', (req, res) => { T().expenses = T().expenses.f
 // Arus kas bulan ini (WIB): pemasukan dari penjualan, pengeluaran toko, dan pembelian ke gudang
 app.get('/api/kas', (req, res) => {
   const d = new Date(Date.now() + OFFH), mulai = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) - OFFH;
-  const sm = T().sales.filter(x => x.t >= mulai), sum = (a, f) => a.reduce((t, x) => t + f(x), 0);
+  const sm = T().sales.filter(x => x.t >= mulai && !x.batal), sum = (a, f) => a.reduce((t, x) => t + f(x), 0);
   const masukTunai = sum(sm.filter(x => x.bayar === 'tunai'), x => x.total), masukQris = sum(sm.filter(x => x.bayar === 'qris'), x => x.total);
   const keluarPengeluaran = sum(T().expenses.filter(x => x.t >= mulai), x => x.jumlah);
   const keluarPembelian = sum(T().orders.filter(o => o.status === 'selesai' && (o.tglDatang || 0) >= mulai), o => sum(o.lines, l => (l.harga || 0) * l.qty));
@@ -513,11 +558,11 @@ app.get('/api/laporan', (req, res) => {
   }
   const total = { omzet: 0, untung: 0, transaksi: 0, terjual: 0, tunai: 0, qris: 0, pengeluaran: 0 }, laris = {};
   for (const t of T().tx) {
-    if (t.type !== 'out' || !dalam(t.t)) continue;
+    if (t.type !== 'out' || t.batal || !dalam(t.t)) continue;
     const r = idx[kunci(t.t)], o = t.jual * t.qty, u = (t.jual - t.beli) * t.qty;
     r.omzet += o; r.untung += u; r.terjual += t.qty; total.omzet += o; total.untung += u; total.terjual += t.qty; laris[t.nama] = (laris[t.nama] || 0) + t.qty;
   }
-  for (const s of T().sales) { if (!dalam(s.t)) continue; idx[kunci(s.t)].transaksi++; total.transaksi++; total[s.bayar === 'qris' ? 'qris' : 'tunai'] += s.total; }
+  for (const s of T().sales) { if (s.batal || !dalam(s.t)) continue; idx[kunci(s.t)].transaksi++; total.transaksi++; total[s.bayar === 'qris' ? 'qris' : 'tunai'] += s.total; }
   for (const e of T().expenses) if (dalam(e.t)) total.pengeluaran += e.jumlah;
   rows.forEach(r => { r.omzet = Math.round(r.omzet); r.untung = Math.round(r.untung); });
   total.omzet = Math.round(total.omzet); total.untung = Math.round(total.untung);

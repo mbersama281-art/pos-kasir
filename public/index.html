@@ -360,6 +360,20 @@ const rp = n => 'Rp ' + (Math.round(n) || 0).toLocaleString('id-ID');
 let items = [], editId = null;
 const dlg = $('dlg'), dlgCari = $('dlgCari'), dlgOrd = $('dlgOrd'), dlgAssign = $('dlgAssign');
 
+// Pengganti prompt()/confirm() bawaan browser (yang menampilkan alamat situs). Hasil: teks / true, atau null / false kalau batal.
+function tanya(o){return new Promise(res=>{
+  const d=$('dlgTanya'),inp=$('tInput'),ok=$('tOk');let hasil=null;
+  $('tJudul').textContent=o.judul||'';$('tPesan').textContent=o.pesan||'';$('tPesan').style.display=o.pesan?'':'none';
+  $('tLabel').style.display=o.input?'':'none';$('tLabelTeks').textContent=o.label||'';
+  inp.type=o.tipe||'text';inp.inputMode=o.inputmode||'';inp.value=o.nilai==null?'':o.nilai;inp.placeholder=o.contoh||'';
+  ok.textContent=o.ok||'OK';ok.className=o.bahaya?'red':'';
+  ok.onclick=e=>{e.preventDefault();if(o.input&&o.wajib!==false&&!inp.value.trim()){inp.focus();return}hasil=o.input?inp.value:true;d.close()};
+  $('tBatal').onclick=()=>d.close();
+  d.onclose=()=>{d.onclose=null;res(hasil!==null?hasil:(o.input?null:false))};
+  d.showModal();if(o.input)setTimeout(()=>{inp.focus();inp.select()},30);
+})}
+const konfirmasi=(pesan,o={})=>{const hapus=/^Hapus/.test(pesan);return tanya({judul:o.judul||(hapus?'Hapus?':'Yakin?'),pesan,ok:o.ok||(hapus?'Ya, hapus':'Ya, lanjut'),bahaya:o.bahaya??hapus})};
+
 function toast(m){
   const d=document.querySelector('dialog[open]');
   if(d){let e=d.querySelector('.dlgmsg');if(!e){e=document.createElement('div');e.className='dlgmsg';d.insertBefore(e,d.children[1]||null)}e.textContent=m;clearTimeout(e._t);e._t=setTimeout(()=>e.remove(),5000);return}
@@ -469,7 +483,7 @@ function cetakStruk(){
 }
 async function batalJual(id){
   const s=penjualan.find(x=>x.id===id);if(!s)return;
-  const alasan=prompt('Batalkan penjualan '+noStruk(s)+' sebesar '+rp(s.total)+'?\n\nStok barangnya dikembalikan seperti sebelum dijual, dan penjualan ini tidak dihitung lagi di laporan. Tercatat di Riwayat Aktivitas.\n\nTulis alasannya (contoh: salah input, pembeli batal):');
+  const alasan=await tanya({judul:'Batalkan penjualan '+noStruk(s)+'?',pesan:'Total '+rp(s.total)+'. Stok barangnya dikembalikan seperti sebelum dijual, dan penjualan ini tidak dihitung lagi di laporan. Tercatat di Riwayat Aktivitas.',input:true,wajib:false,label:'Alasan',contoh:'contoh: salah input, pembeli batal',ok:'Batalkan penjualan',bahaya:true});
   if(alasan===null)return;
   try{await api('/api/sales/'+id+'/batal','POST',{alasan});toast('Penjualan dibatalkan, stok dikembalikan ✅');loadPenjualan()}catch(e){toast(e.message)}
 }
@@ -479,8 +493,8 @@ async function loadKategori(){
     $('katList').innerHTML=kats.map(k=>`<div class="card"><div class="row"><div><b>${esc(k.nama)}</b><div class="muted">${items.filter(i=>i.kategori===k.nama).length} barang</div></div><div class="row" style="gap:6px"><button class="sm alt" onclick="ubahKategori('${k.id}')">Ubah</button><button class="sm red" onclick="hapusKategori('${k.id}')">Hapus</button></div></div></div>`).join('')||'<p class="muted" style="text-align:center">Belum ada kategori.</p>';
   }catch(e){toast(e.message)}
 }
-async function tambahKategori(){const n=prompt('Nama kategori baru? (contoh: Rokok, Sembako, Minuman)');if(!n)return;try{await api('/api/kategori','POST',{nama:n});loadKategori()}catch(e){toast(e.message)}}
-async function ubahKategori(id){const k=kats.find(x=>x.id===id);if(!k)return;const n=prompt('Ganti nama kategori "'+k.nama+'" menjadi:',k.nama);if(!n||n.trim()===k.nama)return;try{await api('/api/kategori/'+id,'PUT',{nama:n});toast('Kategori diubah ✅');loadKategori()}catch(e){toast(e.message)}}
+async function tambahKategori(){const n=await tanya({judul:'Tambah kategori',input:true,label:'Nama kategori',contoh:'contoh: Rokok, Sembako, Minuman',ok:'Simpan'});if(!n||!n.trim())return;try{await api('/api/kategori','POST',{nama:n});loadKategori()}catch(e){toast(e.message)}}
+async function ubahKategori(id){const k=kats.find(x=>x.id===id);if(!k)return;const n=await tanya({judul:'Ubah kategori',input:true,label:'Nama baru untuk "'+k.nama+'"',nilai:k.nama,ok:'Simpan'});if(!n||n.trim()===k.nama)return;try{await api('/api/kategori/'+id,'PUT',{nama:n});toast('Kategori diubah ✅');loadKategori()}catch(e){toast(e.message)}}
 function isiPilihanKategori(pilih){
   const sel=$('f_kategori');
   if(pilih&&!kats.some(k=>k.nama===pilih)) kats=kats.concat([{id:'',nama:pilih}]);
@@ -488,7 +502,7 @@ function isiPilihanKategori(pilih){
   sel.value=pilih||'';sel.dataset.lama=sel.value;
 }
 async function kategoriBaruForm(){
-  const sel=$('f_kategori'),n=(prompt('Nama kategori baru? (contoh: Rokok, Sembako, Minuman)')||'').trim();
+  const sel=$('f_kategori'),n=((await tanya({judul:'Tambah kategori',input:true,label:'Nama kategori',contoh:'contoh: Rokok, Sembako, Minuman',ok:'Simpan & pilih'}))||'').trim();
   if(!n){sel.value=sel.dataset.lama||'';return}
   try{
     const ada=kats.find(k=>k.nama.toLowerCase()===n.toLowerCase());
@@ -497,7 +511,7 @@ async function kategoriBaruForm(){
     isiPilihanKategori(k.nama);toast('Kategori "'+k.nama+'" dipilih ✅');
   }catch(e){toast(e.message);sel.value=sel.dataset.lama||''}
 }
-async function hapusKategori(id){if(!confirm('Hapus kategori ini? Barang di dalamnya jadi tanpa kategori.'))return;try{await api('/api/kategori/'+id,'DELETE');loadKategori()}catch(e){toast(e.message)}}
+async function hapusKategori(id){if(!await konfirmasi('Hapus kategori ini? Barang di dalamnya jadi tanpa kategori.'))return;try{await api('/api/kategori/'+id,'DELETE');loadKategori()}catch(e){toast(e.message)}}
 async function loadKeuangan(){
   try{
     const [k,ex]=await Promise.all([api('/api/kas'),api('/api/pengeluaran')]);
@@ -506,7 +520,7 @@ async function loadKeuangan(){
   }catch(e){toast(e.message)}
 }
 async function simpanExp(){try{await api('/api/pengeluaran','POST',{keterangan:$('e_ket').value,jumlah:$('e_jml').value,kategori:$('e_kat').value});$('dlgExp').close();['e_ket','e_jml','e_kat'].forEach(i=>$(i).value='');toast('Tersimpan ✅');loadKeuangan()}catch(e){toast(e.message)}}
-async function hapusExp(id){if(!confirm('Hapus pengeluaran ini?'))return;try{await api('/api/pengeluaran/'+id,'DELETE');loadKeuangan()}catch(e){toast(e.message)}}
+async function hapusExp(id){if(!await konfirmasi('Hapus pengeluaran ini?'))return;try{await api('/api/pengeluaran/'+id,'DELETE');loadKeuangan()}catch(e){toast(e.message)}}
 async function loadAktivitas(){
   try{const a=await api('/api/audit?n=100');$('audList').innerHTML=a.map(x=>`<div class="row" style="padding:10px 0;border-top:1px solid var(--line)"><div><b>${esc(x.aksi)}</b><div class="muted">${esc(x.detail||'')}${x.oleh?' · oleh '+esc(x.oleh):''}</div></div><span class="muted">${jam(x.t)}</span></div>`).join('')||'<p class="muted">Belum ada aktivitas.</p>'}catch(e){toast(e.message)}
 }
@@ -521,7 +535,7 @@ function openKontak(){['k_nama','k_hp','k_cat'].forEach(i=>$(i).value='');$('dlg
 async function simpanKontak(){
   try{await api('/api/kontak','POST',{jenis:kJenis,nama:$('k_nama').value,hp:$('k_hp').value,catatan:$('k_cat').value});$('dlgKontak').close();toast('Tersimpan ✅');loadKontak()}catch(e){toast(e.message)}
 }
-async function hapusKontak(id){if(!confirm('Hapus data ini?'))return;try{await api('/api/kontak/'+id,'DELETE');loadKontak()}catch(e){toast(e.message)}}
+async function hapusKontak(id){if(!await konfirmasi('Hapus data ini?'))return;try{await api('/api/kontak/'+id,'DELETE');loadKontak()}catch(e){toast(e.message)}}
 function canSec(sec){
   if(!ME) return false;
   if(ME.role==='pemilik') return true;
@@ -589,9 +603,9 @@ function salinLink(){navigator.clipboard.writeText($('linkDaftar').value).then((
 async function simpanUser(){
   try{await api('/api/users','POST',{nama:$('u_nama').value,password:$('u_pass').value,role:$('u_role').value});$('dlgUser').close();$('u_nama').value='';$('u_pass').value='';toast('Pengguna ditambahkan ✅');loadPengguna()}catch(e){toast(e.message)}
 }
-async function hapusUser(id){if(!confirm('Hapus pengguna ini?'))return;try{await api('/api/users/'+id,'DELETE');loadPengguna()}catch(e){toast(e.message)}}
+async function hapusUser(id){if(!await konfirmasi('Hapus pengguna ini?'))return;try{await api('/api/users/'+id,'DELETE');loadPengguna()}catch(e){toast(e.message)}}
 async function resetUser(id){
-  const p=prompt('Password baru untuk pengguna ini (min. 6 karakter):');if(!p)return;
+  const p=await tanya({judul:'Reset password',input:true,tipe:'password',label:'Password baru (min. 6 karakter)',ok:'Simpan'});if(!p)return;
   try{await api('/api/users/'+id+'/reset','POST',{password:p});toast('Password direset ✅')}catch(e){toast(e.message)}
 }
 let qrisSeen=localStorage.qrisSeen===undefined?null:+localStorage.qrisSeen,lastPoll=null,qrisList=[];
@@ -619,7 +633,7 @@ async function loadIntegrasi(){
   try{const r=await api('/api/integrasi');$('wh_url').value=location.origin+'/api/webhook/qris';$('wh_token').value=r.token}catch(e){}
 }
 function salinToken(){navigator.clipboard.writeText($('wh_token').value).then(()=>toast('Token disalin ✅')).catch(()=>toast('Gagal menyalin. Tekan lama pada kolom token lalu salin manual.'))}
-async function tokenBaru(){if(!confirm('Buat token baru? Token lama langsung berhenti berlaku, dan penyedia pembayaran harus diperbarui.'))return;try{const r=await api('/api/integrasi/token','POST');$('wh_token').value=r.token;toast('Token baru dibuat ✅')}catch(e){toast(e.message)}}
+async function tokenBaru(){if(!await konfirmasi('Buat token baru? Token lama langsung berhenti berlaku, dan penyedia pembayaran harus diperbarui.'))return;try{const r=await api('/api/integrasi/token','POST');$('wh_token').value=r.token;toast('Token baru dibuat ✅')}catch(e){toast(e.message)}}
 async function tesNotif(){try{await api('/api/qris/simulasi','POST');await cekQris();toast('Tes dikirim. Lihat lonceng di kanan atas.')}catch(e){toast(e.message)}}
 // <contoh>
 const CONTOH=[
@@ -641,7 +655,7 @@ async function isiContoh(){
   }catch(e){toast(e.message)}
 }
 async function hapusContoh(){
-  if(!confirm('Hapus semua barang yang namanya berakhiran "(contoh)"? Riwayat transaksi yang sudah tercatat tetap ada di Laporan.'))return;
+  if(!await konfirmasi('Hapus semua barang yang namanya berakhiran "(contoh)"? Riwayat transaksi yang sudah tercatat tetap ada di Laporan.'))return;
   try{
     const its=(await api('/api/items')).filter(i=>/\(contoh\)$/i.test(i.nama.trim()));
     for(const i of its) await api('/api/items/'+i.id,'DELETE');
@@ -655,7 +669,7 @@ function namaWarung(){return getProfil().warung||localStorage.namaWarung||'Maju 
 function applyNama(){
   const P=getProfil();
   document.querySelectorAll('.nmw').forEach(e=>e.textContent=namaWarung());
-  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v21';
+  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v22';
   document.title=namaWarung();
 }
 function renderProfil(){
@@ -866,7 +880,7 @@ async function selesaiKasir(){
         if(bayar==='tunai'&&body.diterima&&body.diterima<tot){toast('Uang diterima kurang dari total');return}
         if(bayar==='qris'){
           let cocok=false;try{cocok=(await api('/api/qris?n=30')).some(x=>!x.matched&&!x.simulasi&&x.nominal===tot&&Date.now()-x.t<30*60e3)}catch(e){}
-          if(!cocok&&!confirm('Belum ada pembayaran QRIS '+rp(tot)+' yang terbaca otomatis. Pastikan uangnya sudah masuk di HP/rekening, lalu lanjut?'))return;
+          if(!cocok&&!await konfirmasi('Belum ada pembayaran QRIS '+rp(tot)+' yang terbaca otomatis. Pastikan uangnya sudah masuk di HP/rekening, lalu lanjut?'))return;
         }
       }
       const rc=await api('/api/checkout','POST',body);
@@ -935,11 +949,11 @@ async function simpanOrd(){
   catch(e){toast(e.message)}
 }
 async function selesaiOrd(id){
-  if(!confirm('Barang sudah datang? Semua barang di pesanan ini ditambahkan ke stok.')) return;
+  if(!await konfirmasi('Barang sudah datang? Semua barang di pesanan ini ditambahkan ke stok.')) return;
   try{await api('/api/orders/'+id+'/done','POST');toast('Stok bertambah ✅');loadPesanan()}catch(e){toast(e.message)}
 }
 async function hapusOrd(id){
-  if(!confirm('Hapus pesanan ini?')) return;
+  if(!await konfirmasi('Hapus pesanan ini?')) return;
   try{await api('/api/orders/'+id,'DELETE');loadPesanan()}catch(e){toast(e.message)}
 }
 
@@ -969,7 +983,7 @@ const esc = s => String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
 
 async function gerak(id,type){
   const it=items.find(i=>i.id===id)||{satuan:'pcs',isi:0};
-  const q=prompt((type==='out'?'Jual':'Masuk')+' berapa? (angka = per '+it.satuan+(it.isi>0?(type==='out'?', tambah "d" untuk jual dus, mis. 2d':', tambah "d" untuk dus masuk, mis. 2d'):'')+')','1');
+  const q=await tanya({judul:(type==='out'?'Jual ':'Barang masuk: ')+(it.nama||''),pesan:'Stok sekarang '+stokTxt(it)+'. '+(type==='out'?'Stok langsung berkurang setelah disimpan.':'Stok langsung bertambah setelah disimpan, dan tercatat di Riwayat Aktivitas.'),input:true,inputmode:'decimal',nilai:'1',label:'Jumlah (per '+it.satuan+')'+(it.isi>0?'. Tambah "d" untuk dus, mis. 2d':''),ok:type==='out'?'Jual':'Tambah stok'});
   if(!q) return;
   const m=String(q).trim().match(/^(\d+(?:[.,]\d+)?)\s*(d|dus)?$/i);
   if(!m){toast('Format salah');return}
@@ -1003,7 +1017,7 @@ async function simpan(){
   const kd=$('f_kode').value.trim(),kdd=$('f_kodeDus').value.trim();
   if(kd&&kd===kdd){toast('Barcode satuan dan barcode dus tidak boleh sama. Kosongkan salah satunya atau beri kode berbeda.');return}
   const isi=+$('f_isi').value,bd=+$('f_beliDus').value,bs=+$('f_beli').value,jd=+$('f_jualDus').value,js=+$('f_jual').value;
-  if(isi>0&&((bd&&bs&&bd<bs)||(jd&&js&&jd<js))&&!confirm('Harga per dus lebih kecil dari harga per satuan. Mungkin ada angka nol yang kurang (mis. 120 seharusnya 120000). Tetap simpan?'))return;
+  if(isi>0&&((bd&&bs&&bd<bs)||(jd&&js&&jd<js))&&!await konfirmasi('Harga per dus lebih kecil dari harga per satuan. Mungkin ada angka nol yang kurang (mis. 120 seharusnya 120000). Tetap simpan?'))return;
   if($('f_kategori').value==='__baru')$('f_kategori').value='';
   const body={}; ['nama','kategori','satuan','isi','beliDus','beli','jual','jualDus','kode','kodeDus','stok','min'].forEach(k=>body[k]=$('f_'+k).value);
   body.gudang=Math.round((+$('f_gudangDus').value||0)*(+$('f_isi').value||0));
@@ -1013,7 +1027,7 @@ async function simpan(){
   }catch(e){toast(e.message)}
 }
 async function hapus(){
-  if(!confirm('Hapus barang ini?')) return;
+  if(!await konfirmasi('Hapus barang ini?')) return;
   await api('/api/items/'+editId,'DELETE'); dlg.close(); load();
 }
 
@@ -1116,6 +1130,14 @@ const LOGO='data:image/webp;base64,UklGRgIeAQBXRUJQVlA4WAoAAAAQAAAABwIA1QEAQUxQS
 })();
 </script>
 <div id="struk"></div>
+<dialog id="dlgTanya">
+  <form method="dialog" id="tForm">
+    <b id="tJudul"></b>
+    <div id="tPesan" class="muted" style="white-space:pre-line;margin-top:8px"></div>
+    <label id="tLabel"><span id="tLabelTeks"></span><input id="tInput" autocomplete="off"></label>
+    <div style="text-align:right;margin-top:14px"><button type="button" class="alt" id="tBatal">Batal</button> <button id="tOk">OK</button></div>
+  </form>
+</dialog>
 <dialog id="dlgStruk">
   <b id="sTitle">Struk</b>
   <div id="sPrev" style="border:1px solid var(--line);border-radius:10px;margin-top:10px;max-height:60vh;overflow:auto"></div>

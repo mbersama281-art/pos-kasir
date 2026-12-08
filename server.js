@@ -264,7 +264,9 @@ app.post('/api/items',(req,res)=>{
   if(!o.nama) return res.status(400).json({error:'Nama wajib diisi'});
   const e=kodeError(o); if(e) return res.status(400).json({error:e});
   if(T().items.some(i=>normNama(i.nama)===normNama(o.nama))) return res.status(400).json({error:'Barang bernama "'+o.nama+'" sudah ada. Nama barang harus unik supaya bisa dikenali saat scan.'});
-  const item={id:uid(),...o}; T().items.push(item); save(); res.json(item);
+  const item={id:uid(),...o}; T().items.push(item);
+  catatStok(req,res,'Tambah barang',o.nama+' · stok awal '+o.stok+' '+o.satuan);
+  save(); res.json(item);
 });
 app.put('/api/items/:id',(req,res)=>{
   const it=T().items.find(i=>i.id===req.params.id);
@@ -273,13 +275,18 @@ app.put('/api/items/:id',(req,res)=>{
   if(!o.nama) return res.status(400).json({error:'Nama wajib diisi'});
   const e=kodeError(o,it.id); if(e) return res.status(400).json({error:e});
   if(T().items.some(i=>i.id!==it.id&&normNama(i.nama)===normNama(o.nama))) return res.status(400).json({error:'Barang bernama "'+o.nama+'" sudah ada. Nama barang harus unik.'});
-  Object.assign(it,o); save(); res.json(it);
+  const stokLama=it.stok; Object.assign(it,o);
+  catatStok(req,res,'Ubah barang',o.nama+(stokLama!==o.stok?' · stok diubah manual '+stokLama+' → '+o.stok+' '+o.satuan:''));
+  save(); res.json(it);
 });
 app.delete('/api/items/:id',(req,res)=>{
   T().items=T().items.filter(i=>i.id!==req.params.id); save(); res.json({ok:true});
 });
 function snap(){return {s:T().items.map(i=>[i.id,i.stok]),t:T().tx.length}}
 function restore(x){x.s.forEach(([id,st])=>{const i=T().items.find(z=>z.id===id);if(i)i.stok=st});T().tx.length=x.t}
+// Catat perubahan stok ke Riwayat Aktivitas dengan rincian barangnya (menggantikan catatan otomatis yang kurang rinci).
+function catatStok(req,res,aksi,detail){audit(T(),aksi,detail,req.user?req.user.nama:'');res.locals.sudahDicatat=true}
+const rincian=(lines)=>lines.map(l=>{const it=T().items.find(i=>i.id===l.itemId)||{};return l.qty+' '+(l.unit==='dus'?'dus':(it.satuan||l.satuan||''))+' '+(it.nama||l.nama||'')+(it.id?' (stok jadi '+it.stok+')':'')}).join(', ');
 // Stok cuma satu, disimpan dalam satuan kecil. Jual/masuk per dus = isi x satuan.
 function applyMove(type,it,unit,qty,saleId){
   if(unit==='dus'&&!(it.isi>0)) throw new Error(it.nama+': isi per dus belum diisi');
@@ -299,6 +306,7 @@ app.post('/api/items/:id/move',(req,res)=>{
   const sn=snap();
   try{ applyMove(req.body.type==='in'?'in':'out',it,req.body.unit==='dus'?'dus':'satuan',qty); }
   catch(e){ restore(sn); return res.status(400).json({error:e.message}); }
+  catatStok(req,res,req.body.type==='in'?'Barang masuk':'Stok keluar (jual cepat)',rincian([{itemId:it.id,unit:req.body.unit==='dus'?'dus':'satuan',qty}]));
   save(); res.json(it);
 });
 app.post('/api/checkout',(req,res)=>{
@@ -323,6 +331,7 @@ app.post('/api/checkout',(req,res)=>{
     T().sales.push(sale);
   }
   const sale=type==='out'?T().sales[T().sales.length-1]:null;
+  catatStok(req,res,type==='in'?'Barang masuk':'Penjualan',(sale?'Struk #'+sale.no+' · Rp '+total+' · '+(bayar==='qris'?'QRIS':'Tunai')+' · ':'')+rincian(lines));
   save(); res.json({ok:true,total,bayar,terdeteksi:!!(sale&&sale.qrisId),sale});
 });
 // Batalkan penjualan: stok dikembalikan persis seperti sebelum dijual, dan tidak dihitung lagi di laporan.
@@ -456,7 +465,9 @@ app.post('/api/orders/:id/done', (req, res) => {
   const sn = snap();
   try { for (const l of o.lines) applyMove('in', T().items.find(i => i.id === l.itemId), l.unit || 'satuan', l.qty); }
   catch (e) { restore(sn); return res.status(400).json({ error: e.message }); }
-  o.status = 'selesai'; o.tglDatang = Date.now(); save(); res.json(o);
+  o.status = 'selesai'; o.tglDatang = Date.now();
+  catatStok(req, res, 'Barang masuk', 'Pesanan dari ' + o.nama + ' datang · ' + rincian(o.lines));
+  save(); res.json(o);
 });
 
 app.delete('/api/orders/:id', (req, res) => {

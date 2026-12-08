@@ -64,6 +64,15 @@ function buatSesi(u) {
   db.sessions.push({ h: sha(tok), uid: u.id, exp: Date.now() + 30 * 864e5 }); save(); return tok;
 }
 const gagal = new Map();
+// IP asli pengguna: ambil entri PALING KANAN dari X-Forwarded-For (ditambahkan proxy Railway).
+// Entri kiri bisa diisi sembarangan oleh pengirim, jadi tidak dipakai untuk batas percobaan.
+function ipKlien(req) { const x = (req.get('x-forwarded-for') || '').split(',').map(s => s.trim()).filter(Boolean); return x[x.length - 1] || req.socket.remoteAddress || ''; }
+function terkunci(key, maks) { const g = gagal.get(key); return !!(g && g.until > Date.now() && g.n >= maks); }
+function catatGagal(key, ms) {
+  const g = gagal.get(key), aktif = g && g.until > Date.now();
+  gagal.set(key, { n: (aktif ? g.n : 0) + 1, until: Date.now() + ms });
+  if (gagal.size > 5000) for (const [k, v] of gagal) if (v.until <= Date.now()) gagal.delete(k);
+}
 const PUBLIC = new Set(['GET /auth/status', 'POST /auth/login', 'POST /auth/setup', 'POST /auth/daftar', 'POST /webhook/qris']);
 function izin(u, req) {
   if (u.role === 'pemilik') return true;
@@ -82,6 +91,24 @@ app.use('/api', (req, res, next) => {
   if (!izin(user, req)) return res.status(403).json({ error: 'Peran ' + user.role + ' tidak punya akses ke fitur ini' });
   next();
 });
+// Catatan aktivitas otomatis untuk semua perubahan data yang berhasil
+function audit(aksi, detail, oleh) { db.audit.push({ t: Date.now(), aksi, detail: String(detail || '').slice(0, 200), oleh: String(oleh || '').slice(0, 40) }); if (db.audit.length > 2000) db.audit.splice(0, db.audit.length - 2000); }
+const AKSI = { 'POST /items': 'Tambah barang', 'PUT /items/:id': 'Ubah barang', 'DELETE /items/:id': 'Hapus barang', 'POST /items/:id/move': 'Stok masuk/keluar', 'POST /checkout': 'Penjualan', 'POST /orders': 'Pesanan gudang dibuat', 'POST /orders/:id/done': 'Pesanan gudang datang', 'DELETE /orders/:id': 'Pesanan dihapus', 'POST /kontak': 'Tambah kontak', 'DELETE /kontak/:id': 'Hapus kontak', 'PUT /profil': 'Ubah profil', 'POST /kategori': 'Tambah kategori', 'DELETE /kategori/:id': 'Hapus kategori', 'POST /pengeluaran': 'Catat pengeluaran', 'DELETE /pengeluaran/:id': 'Hapus pengeluaran', 'POST /auth/login': 'Masuk', 'POST /auth/logout': 'Keluar', 'POST /auth/setup': 'Buat akun pemilik', 'POST /auth/password': 'Ganti password', 'POST /users': 'Tambah pengguna', 'DELETE /users/:id': 'Hapus pengguna', 'POST /users/:id/reset': 'Reset password pengguna', 'POST /webhook/qris': 'Pembayaran QRIS masuk', 'POST /integrasi/token': 'Buat token notifikasi baru', 'POST /qris/simulasi': 'Tes notifikasi QRIS', 'POST /auth/daftar': 'Daftar akun baru', 'POST /pendaftaran': 'Ubah kode pendaftaran', 'PUT /users/:id/role': 'Ubah peran pengguna' };
+app.use('/api', (req, res, next) => {
+  if (req.method === 'GET') return next();
+  // hitung kunci sekarang: di sini req.path masih tanpa awalan /api (nanti di dalam route sudah lengkap)
+  const key = req.method + ' ' + req.path.replace(/\/(?=[a-z0-9]*\d)[a-z0-9]{8,}/g, '/:id'), j = res.json.bind(res);
+  res.json = b => {
+    if ((res.statusCode || 200) < 400) {
+      let aksi = AKSI[key] || key;
+      if (key === 'POST /checkout' && req.body && req.body.type === 'in') aksi = 'Barang masuk';
+      audit(aksi, (req.body && (req.body.nama || req.body.keterangan)) || (b && b.total != null ? 'Rp ' + b.total + ' · ' + (b.bayar === 'qris' ? 'QRIS' : 'Tunai') : ''), req.user ? req.user.nama : String((req.body && req.body.nama) || ''));
+      save();
+    }
+    return j(b);
+  };
+  next();
+});
 app.get('/api/auth/status', (req, res) => res.json({ setup: db.users.length === 0, kodeSetup: !!PASS, daftarAktif: !!db.pendaftaran.kode }));
 app.post('/api/auth/setup', (req, res) => {
   const b = req.body || {};
@@ -95,12 +122,16 @@ app.post('/api/auth/setup', (req, res) => {
   res.json({ token: buatSesi(u), user: { nama: u.nama, role: u.role } });
 });
 app.post('/api/auth/login', (req, res) => {
-  const b = req.body || {}, key = (req.get('x-forwarded-for') || '').split(',')[0].trim() + '|' + String(b.nama || '').trim().toLowerCase();
-  const g = gagal.get(key), aktif = g && g.until > Date.now();
-  if (aktif && g.n >= 5) return res.status(429).json({ error: 'Terlalu banyak percobaan. Coba lagi beberapa menit lagi.' });
-  const u = db.users.find(x => x.nama.toLowerCase() === String(b.nama || '').trim().toLowerCase());
-  if (!u || !cekPw(u, b.password || '')) { gagal.set(key, { n: (aktif ? g.n : 0) + 1, until: Date.now() + 5 * 60e3 }); return res.status(401).json({ error: 'Nama atau password salah' }); }
-  gagal.delete(key);
+  const b = req.body || {}, nm = String(b.nama || '').trim().toLowerCase(), kIp = 'masuk|' + ipKlien(req) + '|' + nm, kNama = 'nama|' + nm;
+  // 5 salah per IP+nama (5 menit), dan 20 salah per nama dari mana pun (15 menit) supaya ganti-ganti IP tidak membantu
+  if (terkunci(kIp, 5) || terkunci(kNama, 20)) return res.status(429).json({ error: 'Terlalu banyak percobaan. Coba lagi beberapa menit lagi.' });
+  const u = db.users.find(x => x.nama.toLowerCase() === nm);
+  if (!u || !cekPw(u, b.password || '')) {
+    catatGagal(kIp, 5 * 60e3); catatGagal(kNama, 15 * 60e3);
+    audit('Gagal masuk', nm, nm); save();
+    return res.status(401).json({ error: 'Nama atau password salah' });
+  }
+  gagal.delete(kIp);
   res.json({ token: buatSesi(u), user: { nama: u.nama, role: u.role } });
 });
 app.post('/api/auth/logout', (req, res) => { const h = sha(req.get('x-token') || ''); db.sessions = db.sessions.filter(x => x.h !== h); save(); res.json({ ok: true }); });
@@ -115,11 +146,11 @@ app.post('/api/auth/password', (req, res) => {
 });
 // Pendaftaran mandiri: orang yang diberi link mendaftar sendiri dengan kode dari pemilik; akun baru selalu berperan kasir
 app.post('/api/auth/daftar', (req, res) => {
-  const b = req.body || {}, key = 'daftar|' + (req.get('x-forwarded-for') || '').split(',')[0].trim(), g = gagal.get(key), aktif = g && g.until > Date.now();
-  if (aktif && g.n >= 5) return res.status(429).json({ error: 'Terlalu banyak percobaan. Coba lagi beberapa menit lagi.' });
+  const b = req.body || {}, key = 'daftar|' + ipKlien(req);
+  if (terkunci(key, 5)) return res.status(429).json({ error: 'Terlalu banyak percobaan. Coba lagi beberapa menit lagi.' });
   const kode = db.pendaftaran.kode;
   if (!kode) return res.status(403).json({ error: 'Pendaftaran akun sedang ditutup. Hubungi pemilik warung.' });
-  if (sha(String(b.kode || '').trim()) !== sha(kode)) { gagal.set(key, { n: (aktif ? g.n : 0) + 1, until: Date.now() + 10 * 60e3 }); return res.status(403).json({ error: 'Kode pendaftaran salah' }); }
+  if (sha(String(b.kode || '').trim()) !== sha(kode)) { catatGagal(key, 10 * 60e3); return res.status(403).json({ error: 'Kode pendaftaran salah' }); }
   const nama = String(b.nama || '').trim().slice(0, 40);
   if (!nama) return res.status(400).json({ error: 'Nama wajib diisi' });
   if (String(b.password || '').length < 6) return res.status(400).json({ error: 'Password minimal 6 karakter' });
@@ -163,24 +194,6 @@ app.post('/api/users/:id/reset', (req, res) => {
   const n = buatUser(u.nama, pw, u.role); u.salt = n.salt; u.hash = n.hash; db.sessions = db.sessions.filter(x => x.uid !== u.id); save(); res.json({ ok: true });
 });
 
-// Catatan aktivitas otomatis untuk semua perubahan data yang berhasil
-function audit(aksi, detail, oleh) { db.audit.push({ t: Date.now(), aksi, detail: String(detail || '').slice(0, 200), oleh: String(oleh || '').slice(0, 40) }); if (db.audit.length > 2000) db.audit.splice(0, db.audit.length - 2000); }
-const AKSI = { 'POST /items': 'Tambah barang', 'PUT /items/:id': 'Ubah barang', 'DELETE /items/:id': 'Hapus barang', 'POST /items/:id/move': 'Stok masuk/keluar', 'POST /checkout': 'Penjualan', 'POST /orders': 'Pesanan gudang dibuat', 'POST /orders/:id/done': 'Pesanan gudang datang', 'DELETE /orders/:id': 'Pesanan dihapus', 'POST /kontak': 'Tambah kontak', 'DELETE /kontak/:id': 'Hapus kontak', 'PUT /profil': 'Ubah profil', 'POST /kategori': 'Tambah kategori', 'DELETE /kategori/:id': 'Hapus kategori', 'POST /pengeluaran': 'Catat pengeluaran', 'DELETE /pengeluaran/:id': 'Hapus pengeluaran', 'POST /auth/login': 'Masuk', 'POST /auth/logout': 'Keluar', 'POST /auth/setup': 'Buat akun pemilik', 'POST /auth/password': 'Ganti password', 'POST /users': 'Tambah pengguna', 'DELETE /users/:id': 'Hapus pengguna', 'POST /users/:id/reset': 'Reset password pengguna', 'POST /webhook/qris': 'Pembayaran QRIS masuk', 'POST /integrasi/token': 'Buat token notifikasi baru', 'POST /qris/simulasi': 'Tes notifikasi QRIS', 'POST /auth/daftar': 'Daftar akun baru', 'POST /pendaftaran': 'Ubah kode pendaftaran', 'PUT /users/:id/role': 'Ubah peran pengguna' };
-app.use('/api', (req, res, next) => {
-  if (req.method === 'GET') return next();
-  const j = res.json.bind(res);
-  res.json = b => {
-    if ((res.statusCode || 200) < 400) {
-      const key = req.method + ' ' + req.path.replace(/\/(?=[a-z0-9]*\d)[a-z0-9]{8,}/g, '/:id');
-      let aksi = AKSI[key] || key;
-      if (key === 'POST /checkout' && req.body && req.body.type === 'in') aksi = 'Barang masuk';
-      audit(aksi, (req.body && (req.body.nama || req.body.keterangan)) || (b && b.total != null ? 'Rp ' + b.total + ' · ' + (b.bayar === 'qris' ? 'QRIS' : 'Tunai') : ''), req.user ? req.user.nama : String((req.body && req.body.nama) || ''));
-      save();
-    }
-    return j(b);
-  };
-  next();
-});
 app.get('/api/items', (req, res) => res.json(db.items));
 
 const normNama = x => String(x).toLowerCase().replace(/\s+/g, ' ').trim();

@@ -126,6 +126,7 @@ dialog::backdrop{background:#0008}
   <button id="lBtn" style="width:100%;margin-top:14px" onclick="submitLogin()">Masuk</button>
   <p id="lLinks" style="margin:12px 0 0;font-size:14px;line-height:1.8"><a href="#" id="lToWarung" onclick="showLogin('warung');return false">Belum punya akun? Daftarkan warung Anda</a><br><a href="#" id="lToDaftar" onclick="showLogin('daftar');return false">Karyawan? Gabung ke warung pakai kode</a></p>
   <p style="margin:12px 0 0;font-size:14px"><a href="#" id="lToMasuk" class="hide" onclick="showLogin('login');return false">Sudah punya akun? Masuk</a></p>
+  <p id="lWarn" class="hide" style="background:#fff4e5;color:#8a4b00;border-radius:10px;padding:8px 10px;font-size:13px;margin:10px 0 0">⚠️ Data belum tersimpan permanen: akun dan data akan hilang setiap kali aplikasi di-update. Pasang Volume di Railway (mount path /data).</p>
   <p id="lMsg" style="color:#b42318;font-size:14px;min-height:20px;margin:8px 0 0"></p>
 </div></div>
 <div id="splash"><img class="logoimg" alt="Maju Bersama"><small>Ketuk untuk masuk</small></div>
@@ -509,7 +510,7 @@ function startApp(){
 }
 async function boot(){
   try{
-    const st=await (await fetch('/api/auth/status')).json();KODE_WARUNG=!!st.daftarWarungPakaiKode;
+    const st=await (await fetch('/api/auth/status')).json();KODE_WARUNG=!!st.daftarWarungPakaiKode;$('lWarn').classList.toggle('hide',!st.dataSementara);
     if(st.setup){showLogin('setup');return}
     const me=localStorage.token?await fetch('/api/auth/me',{headers:{'x-token':localStorage.token}}):null;
     if(!me||!me.ok){showLogin('login');return}

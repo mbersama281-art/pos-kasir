@@ -6,11 +6,16 @@ const crypto = require('crypto');
 const app = express();
 app.use(express.json({ limit: '8mb' }));
 
-const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
+// Volume Railway otomatis dipakai kalau DATA_DIR tidak diisi
+const VOL = process.env.RAILWAY_VOLUME_MOUNT_PATH || '';
+const DATA_DIR = process.env.DATA_DIR || VOL || path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 const PASS = process.env.APP_PASSWORD || '';
 const MODEL = process.env.ANTHROPIC_MODEL || 'claude-haiku-5-5';
 fs.mkdirSync(DATA_DIR, { recursive: true });
+// Tanpa Volume, data disimpan di folder aplikasi dan HILANG setiap deploy
+const DATA_SEMENTARA = process.env.RAILWAY_ENVIRONMENT ? !(VOL && (path.resolve(DATA_DIR) + '/').startsWith(path.resolve(VOL) + '/')) : !process.env.DATA_DIR;
+if (DATA_SEMENTARA) console.warn('PERINGATAN: data tidak disimpan di Volume. Data akan hilang setiap deploy. Pasang Volume di Railway (mount path /data).');
 
 // Baca database. Kalau file ada tapi rusak, JANGAN mulai dari kosong (itu akan menimpa data):
 // coba cadangan terakhir (db.json.bak); kalau itu juga rusak, hentikan server supaya data bisa diselamatkan.
@@ -141,7 +146,7 @@ const cekNamaPw = b => {
 // Warung lama (dari sebelum ada banyak warung) yang belum punya pemilik bisa diklaim dengan kode setup APP_PASSWORD
 const utamaTanpaPemilik = () => !!root.toko.utama && !root.users.some(u => u.tokoId === 'utama');
 const BUKA_DAFTAR_WARUNG = process.env.KODE_DAFTAR_WARUNG || '';
-app.get('/api/auth/status', (req, res) => res.json({ setup: utamaTanpaPemilik(), kodeSetup: !!PASS, daftarWarungPakaiKode: !!BUKA_DAFTAR_WARUNG }));
+app.get('/api/auth/status', (req, res) => res.json({ setup: utamaTanpaPemilik(), kodeSetup: !!PASS, daftarWarungPakaiKode: !!BUKA_DAFTAR_WARUNG, dataSementara: DATA_SEMENTARA }));
 app.post('/api/auth/setup', (req, res) => {
   const b = req.body || {};
   if (!utamaTanpaPemilik()) return res.status(400).json({ error: 'Akun pemilik sudah dibuat' });

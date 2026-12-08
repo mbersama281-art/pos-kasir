@@ -319,8 +319,8 @@ dialog::backdrop{background:#0008}
 
 <dialog id="dlg">
   <b id="dlgTitle">Barang</b>
-  <label>Nama barang<input id="f_nama"></label>
-  <label>Kategori<select id="f_kategori" onchange="if(this.value==='__baru')kategoriBaruForm()"></select></label>
+  <label>Nama barang<input id="f_nama" list="saranMerek" autocomplete="off" placeholder="ketik merek, mis. Indomie Goreng" onchange="tebakKategori()"></label><datalist id="saranMerek"></datalist>
+  <label>Kategori<select id="f_kategori" onchange="if(this.value==='__baru')kategoriBaruForm();else{this.dataset.lama=this.value;isiSaranMerek()}"></select></label>
   <div class="grid2">
     <label>Satuan kecil<select id="f_satuan"><option>pcs</option><option>bungkus</option><option>botol</option><option>renteng</option><option>kg</option><option>liter</option><option>dus</option></select></label>
     <label>Isi per dus (kosongkan kalau tidak ada dus)<input id="f_isi" type="number" inputmode="numeric" oninput="hitungBeli()"></label>
@@ -480,16 +480,33 @@ async function batalJual(id){
 async function loadKategori(){
   try{
     kats=await api('/api/kategori');items=await api('/api/items');
-    $('katList').innerHTML=kats.map(k=>`<div class="card"><div class="row"><div><b>${esc(k.nama)}</b><div class="muted">${items.filter(i=>i.kategori===k.nama).length} barang</div></div><div class="row" style="gap:6px"><button class="sm alt" onclick="ubahKategori('${k.id}')">Ubah</button><button class="sm red" onclick="hapusKategori('${k.id}')">Hapus</button></div></div></div>`).join('')||'<p class="muted" style="text-align:center">Belum ada kategori.</p>';
+    $('katList').innerHTML=kats.map(k=>{const m=k.merek||[];return `<div class="card"><div class="row"><div><b>${esc(k.nama)}</b><div class="muted">${items.filter(i=>i.kategori===k.nama).length} barang · ${m.length} merek</div></div><div class="row" style="gap:6px;flex-wrap:wrap;justify-content:flex-end"><button class="sm alt" onclick="ubahMerek('${k.id}')">Merek</button><button class="sm alt" onclick="ubahKategori('${k.id}')">Ubah</button><button class="sm red" onclick="hapusKategori('${k.id}')">Hapus</button></div></div>${m.length?`<details style="margin-top:6px"><summary class="muted">Lihat merek</summary><div class="muted" style="margin-top:4px;line-height:1.6">${m.map(esc).join(' · ')}</div></details>`:''}</div>`}).join('')||'<p class="muted" style="text-align:center">Belum ada kategori.</p>';
   }catch(e){toast(e.message)}
 }
 async function tambahKategori(){const n=await tanya({judul:'Tambah kategori',input:true,label:'Nama kategori',contoh:'contoh: Rokok, Sembako, Minuman',ok:'Simpan'});if(!n||!n.trim())return;try{await api('/api/kategori','POST',{nama:n});loadKategori()}catch(e){toast(e.message)}}
 async function ubahKategori(id){const k=kats.find(x=>x.id===id);if(!k)return;const n=await tanya({judul:'Ubah kategori',input:true,label:'Nama baru untuk "'+k.nama+'"',nilai:k.nama,ok:'Simpan'});if(!n||n.trim()===k.nama)return;try{await api('/api/kategori/'+id,'PUT',{nama:n});toast('Kategori diubah ✅');loadKategori()}catch(e){toast(e.message)}}
+async function ubahMerek(id){
+  const k=kats.find(x=>x.id===id);if(!k)return;
+  const v=await tanya({judul:'Merek di '+k.nama,pesan:'Pisahkan dengan koma. Merek ini muncul sebagai saran saat mengetik nama barang.',input:true,wajib:false,label:'Daftar merek',nilai:(k.merek||[]).join(', '),ok:'Simpan'});
+  if(v===null)return;
+  try{await api('/api/kategori/'+id,'PUT',{merek:v.split(',')});toast('Merek disimpan ✅');loadKategori()}catch(e){toast(e.message)}
+}
+// Saran nama barang dari merek kategori yang dipilih (atau semua merek kalau belum pilih kategori)
+function isiSaranMerek(){
+  const kat=$('f_kategori').value,ks=kats.filter(k=>!kat||kat==='__baru'||k.nama===kat),seen=new Set();
+  $('saranMerek').innerHTML=ks.flatMap(k=>k.merek||[]).filter(m=>!seen.has(m)&&seen.add(m)).map(m=>`<option value="${esc(m)}">`).join('');
+}
+// Kalau kategori belum dipilih, pilihkan otomatis dari merek yang diketik
+function tebakKategori(){
+  const sel=$('f_kategori'),n=$('f_nama').value.trim().toLowerCase();if(sel.value||!n)return;
+  const cocok=m=>{m=m.toLowerCase();return n===m||n.startsWith(m+' ')};
+  const k=kats.find(k=>(k.merek||[]).some(cocok));if(k){sel.value=k.nama;sel.dataset.lama=k.nama;isiSaranMerek()}
+}
 function isiPilihanKategori(pilih){
   const sel=$('f_kategori');
   if(pilih&&!kats.some(k=>k.nama===pilih)) kats=kats.concat([{id:'',nama:pilih}]);
   sel.innerHTML='<option value="">— tanpa kategori —</option>'+kats.map(k=>`<option>${esc(k.nama)}</option>`).join('')+'<option value="__baru">＋ Tambah kategori baru…</option>';
-  sel.value=pilih||'';sel.dataset.lama=sel.value;
+  sel.value=pilih||'';sel.dataset.lama=sel.value;isiSaranMerek();
 }
 async function kategoriBaruForm(){
   const sel=$('f_kategori'),n=((await tanya({judul:'Tambah kategori',input:true,label:'Nama kategori',contoh:'contoh: Rokok, Sembako, Minuman',ok:'Simpan & pilih'}))||'').trim();
@@ -630,7 +647,7 @@ function namaWarung(){return getProfil().warung||localStorage.namaWarung||'Maju 
 function applyNama(){
   const P=getProfil();
   document.querySelectorAll('.nmw').forEach(e=>e.textContent=namaWarung());
-  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v23';
+  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v24';
   document.title=namaWarung();
 }
 function renderProfil(){
@@ -703,7 +720,6 @@ async function loadBeranda(){
         <div class="stat"><small>Omzet</small><b class="pos">${rp(r.hariIni.omzet)}</b></div>
         <div class="stat"><small>Untung</small><b class="${r.hariIni.untung<0?'neg':'pos'}">${rp(r.hariIni.untung)}</b></div>
         <div class="stat"><small>Barang terjual</small><b>${r.hariIni.terjual}</b></div>
-        <div class="stat"><small>Pesanan gudang belum datang</small><b>${baru.length}</b><button class="sm alt" style="margin-top:6px" onclick="tab('pesanan')">Lihat</button></div>
       </div>
       <h3>Pembayaran hari ini</h3>
       <div class="stats"><div class="stat"><small>💵 Tunai</small><b>${rp(bh.tunai)}</b></div><div class="stat"><small>📱 QRIS</small><b>${rp(bh.qris)}</b></div><div class="stat"><small>Jumlah transaksi</small><b>${r.transaksiHariIni||0}</b></div></div>

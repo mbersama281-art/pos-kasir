@@ -97,6 +97,20 @@ for (const t of Object.values(root.toko)) {
   t.contohDihapus = true; adaBaru = true;
 }
 if (adaBaru) { save(); console.log('Data contoh dihapus: ' + contohDihapus + ' barang'); }
+// Kategori umum warung + merek (lihat kategori-standar.js). Ditambahkan ke setiap warung sekali per versi daftar;
+// kategori yang sudah ada (nama sama) hanya ditambah mereknya, dan yang sudah dihapus pemilik tidak dibuat ulang di versi yang sama.
+const KATEGORI_STANDAR = require('./kategori-standar.js'), VERSI_KATEGORI = 1;
+function isiKategoriStandar(t) {
+  if ((t.kategoriStandar || 0) >= VERSI_KATEGORI) return false;
+  for (const ks of KATEGORI_STANDAR) {
+    let k = t.kategori.find(x => x.nama.toLowerCase() === ks.nama.toLowerCase());
+    if (!k) { k = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), nama: ks.nama }; t.kategori.push(k); }
+    const ada = new Set((k.merek || []).map(m => m.toLowerCase()));
+    k.merek = (k.merek || []).concat(ks.merek.filter(m => !ada.has(m.toLowerCase())));
+  }
+  t.kategoriStandar = VERSI_KATEGORI; return true;
+}
+if (Object.values(root.toko).map(isiKategoriStandar).some(Boolean)) { save(); console.log('Kategori umum warung ditambahkan'); }
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
 // ---- Login nama + password, dengan peran: pemilik / admin / kasir ----
@@ -187,7 +201,7 @@ app.post('/api/auth/daftar-warung', (req, res) => {
   if (!warung) return res.status(400).json({ error: 'Nama warung wajib diisi' });
   const c = cekNamaPw(b); if (c.error) return res.status(400).json(c);
   let id; do id = 'w' + crypto.randomBytes(6).toString('hex'); while (root.toko[id]);
-  root.toko[id] = rapikanToko({ profil: { warung, pemilik: c.nama }, contohDihapus: true });
+  root.toko[id] = rapikanToko({ profil: { warung, pemilik: c.nama }, contohDihapus: true }); isiKategoriStandar(root.toko[id]);
   const u = { ...buatUser(c.nama, b.password, 'pemilik'), tokoId: id }; root.users.push(u); req.t = root.toko[id];
   catatGagal(key, 60 * 60e3); // dihitung juga yang berhasil: maks 5 warung baru per jam per jaringan
   res.json({ token: buatSesi(u), user: infoUser(u) });
@@ -539,6 +553,11 @@ app.post('/api/kategori', (req, res) => {
 app.put('/api/kategori/:id', (req, res) => {
   const k = T().kategori.find(x => x.id === req.params.id);
   if (!k) return res.status(404).json({ error: 'Kategori tidak ditemukan' });
+  if (Array.isArray((req.body || {}).merek) && req.body.nama == null) {
+    const seen = new Set(); k.merek = req.body.merek.map(m => String(m).trim().slice(0, 60)).filter(m => m && !seen.has(m.toLowerCase()) && seen.add(m.toLowerCase())).slice(0, 300);
+    audit(T(), 'Ubah merek kategori', k.nama + ' (' + k.merek.length + ' merek)', req.user ? req.user.nama : ''); res.locals.sudahDicatat = true;
+    save(); return res.json(k);
+  }
   const n = String((req.body || {}).nama || '').trim().slice(0, 50);
   if (!n) return res.status(400).json({ error: 'Nama kategori wajib diisi' });
   if (T().kategori.some(x => x.id !== k.id && x.nama.toLowerCase() === n.toLowerCase())) return res.status(400).json({ error: 'Kategori itu sudah ada' });

@@ -448,7 +448,7 @@ app.post('/api/scan', async (req, res) => {
           { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } },
           { type: 'text', text: 'Ini foto barang dagangan warung di Indonesia. Kenali produknya. ' +
             'Balas HANYA JSON tanpa teks lain: {"nama":"nama produk + merek + ukuran, contoh: Indomie Goreng 85g",' +
-            '"satuan":"pcs/bungkus/botol/renteng/dus/kg/liter","barcode":"angka barcode jika terbaca, kalau tidak kosong",' +
+            '"satuan":"pcs/bungkus/slop/botol/renteng/dus/kg/liter","barcode":"angka barcode jika terbaca, kalau tidak kosong",' +
             '"yakin":"tinggi/sedang/rendah"}. Jika bukan produk, isi nama dengan "".' }
         ] }]
       })

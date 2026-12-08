@@ -12,8 +12,26 @@ const PASS = process.env.APP_PASSWORD || '';
 const MODEL = process.env.ANTHROPIC_MODEL || 'claude-haiku-5-5';
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
+// Baca database. Kalau file ada tapi rusak, JANGAN mulai dari kosong (itu akan menimpa data):
+// coba cadangan terakhir (db.json.bak); kalau itu juga rusak, hentikan server supaya data bisa diselamatkan.
+function bacaDb(file) { return JSON.parse(fs.readFileSync(file, 'utf8')); }
 let db = { items: [], tx: [] };
-try { db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); } catch (e) {}
+const BAK_FILE = DB_FILE + '.bak';
+if (fs.existsSync(DB_FILE)) {
+  try { db = bacaDb(DB_FILE); }
+  catch (e) {
+    const rusak = DB_FILE + '.rusak-' + Date.now();
+    fs.copyFileSync(DB_FILE, rusak);
+    console.error('db.json rusak (' + e.message + '), disalin ke ' + rusak);
+    try { db = bacaDb(BAK_FILE); fs.copyFileSync(BAK_FILE, DB_FILE); console.error('Memakai cadangan ' + BAK_FILE); }
+    catch (e2) { console.error('Cadangan juga tidak bisa dibaca. Server dihentikan supaya data tidak tertimpa.'); process.exit(1); }
+  }
+} else if (fs.existsSync(BAK_FILE)) {
+  // Server mati di tengah penyimpanan sebelum db.json baru selesai: pakai cadangan
+  try { db = bacaDb(BAK_FILE); fs.copyFileSync(BAK_FILE, DB_FILE); } catch (e) { console.error('db.json tidak ada dan cadangan rusak. Server dihentikan.'); process.exit(1); }
+}
+if (!Array.isArray(db.items)) db.items = [];
+if (!Array.isArray(db.tx)) db.tx = [];
 if (!db.orders) db.orders = [];
 if (!db.kontak) db.kontak = [];
 if (!db.profil) db.profil = {};
@@ -22,7 +40,17 @@ if (!db.integrasi) db.integrasi = { token: '' };
 if (!db.pendaftaran) db.pendaftaran = { kode: '' };
 // Darurat lupa password pemilik: set RESET_USERS=1 di Railway, deploy, buat akun baru, LALU HAPUS variabelnya.
 if (process.env.RESET_USERS === '1') { db.users = []; db.sessions = []; }
-const save = () => fs.writeFileSync(DB_FILE, JSON.stringify(db));
+// Simpan aman: tulis ke file sementara, fsync, lalu rename (atomik). db.json lama disimpan sebagai db.json.bak.
+function save() {
+  const tmp = DB_FILE + '.tmp', fd = fs.openSync(tmp, 'w');
+  try { fs.writeSync(fd, JSON.stringify(db)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  if (fs.existsSync(DB_FILE)) fs.copyFileSync(DB_FILE, BAK_FILE);
+  fs.renameSync(tmp, DB_FILE);
+}
+// Stok cukup satu: stok gudang (versi lama) digabung ke stok. Semua dalam satuan kecil, jadi tinggal dijumlah.
+let digabung = 0;
+for (const i of db.items) { if (+i.gudang > 0) { i.stok = (+i.stok || 0) + (+i.gudang); digabung++; } delete i.gudang; }
+if (digabung) { save(); console.log('Stok gudang ' + digabung + ' barang digabung ke stok utama'); }
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
 // ---- Login nama + password, dengan peran: pemilik / admin / kasir ----
@@ -137,7 +165,7 @@ app.post('/api/users/:id/reset', (req, res) => {
 
 // Catatan aktivitas otomatis untuk semua perubahan data yang berhasil
 function audit(aksi, detail, oleh) { db.audit.push({ t: Date.now(), aksi, detail: String(detail || '').slice(0, 200), oleh: String(oleh || '').slice(0, 40) }); if (db.audit.length > 2000) db.audit.splice(0, db.audit.length - 2000); }
-const AKSI = { 'POST /items': 'Tambah barang', 'PUT /items/:id': 'Ubah barang', 'DELETE /items/:id': 'Hapus barang', 'POST /items/:id/move': 'Stok masuk/keluar', 'POST /items/:id/pindah': 'Pindah gudang ke warung', 'POST /checkout': 'Penjualan', 'POST /orders': 'Pesanan gudang dibuat', 'POST /orders/:id/done': 'Pesanan gudang datang', 'DELETE /orders/:id': 'Pesanan dihapus', 'POST /kontak': 'Tambah kontak', 'DELETE /kontak/:id': 'Hapus kontak', 'PUT /profil': 'Ubah profil', 'POST /kategori': 'Tambah kategori', 'DELETE /kategori/:id': 'Hapus kategori', 'POST /pengeluaran': 'Catat pengeluaran', 'DELETE /pengeluaran/:id': 'Hapus pengeluaran', 'POST /auth/login': 'Masuk', 'POST /auth/logout': 'Keluar', 'POST /auth/setup': 'Buat akun pemilik', 'POST /auth/password': 'Ganti password', 'POST /users': 'Tambah pengguna', 'DELETE /users/:id': 'Hapus pengguna', 'POST /users/:id/reset': 'Reset password pengguna', 'POST /webhook/qris': 'Pembayaran QRIS masuk', 'POST /integrasi/token': 'Buat token notifikasi baru', 'POST /qris/simulasi': 'Tes notifikasi QRIS', 'POST /auth/daftar': 'Daftar akun baru', 'POST /pendaftaran': 'Ubah kode pendaftaran', 'PUT /users/:id/role': 'Ubah peran pengguna' };
+const AKSI = { 'POST /items': 'Tambah barang', 'PUT /items/:id': 'Ubah barang', 'DELETE /items/:id': 'Hapus barang', 'POST /items/:id/move': 'Stok masuk/keluar', 'POST /checkout': 'Penjualan', 'POST /orders': 'Pesanan gudang dibuat', 'POST /orders/:id/done': 'Pesanan gudang datang', 'DELETE /orders/:id': 'Pesanan dihapus', 'POST /kontak': 'Tambah kontak', 'DELETE /kontak/:id': 'Hapus kontak', 'PUT /profil': 'Ubah profil', 'POST /kategori': 'Tambah kategori', 'DELETE /kategori/:id': 'Hapus kategori', 'POST /pengeluaran': 'Catat pengeluaran', 'DELETE /pengeluaran/:id': 'Hapus pengeluaran', 'POST /auth/login': 'Masuk', 'POST /auth/logout': 'Keluar', 'POST /auth/setup': 'Buat akun pemilik', 'POST /auth/password': 'Ganti password', 'POST /users': 'Tambah pengguna', 'DELETE /users/:id': 'Hapus pengguna', 'POST /users/:id/reset': 'Reset password pengguna', 'POST /webhook/qris': 'Pembayaran QRIS masuk', 'POST /integrasi/token': 'Buat token notifikasi baru', 'POST /qris/simulasi': 'Tes notifikasi QRIS', 'POST /auth/daftar': 'Daftar akun baru', 'POST /pendaftaran': 'Ubah kode pendaftaran', 'PUT /users/:id/role': 'Ubah peran pengguna' };
 app.use('/api', (req, res, next) => {
   if (req.method === 'GET') return next();
   const j = res.json.bind(res);
@@ -145,7 +173,7 @@ app.use('/api', (req, res, next) => {
     if ((res.statusCode || 200) < 400) {
       const key = req.method + ' ' + req.path.replace(/\/(?=[a-z0-9]*\d)[a-z0-9]{8,}/g, '/:id');
       let aksi = AKSI[key] || key;
-      if (key === 'POST /checkout' && req.body && req.body.type === 'in') aksi = 'Barang masuk (scan gudang)';
+      if (key === 'POST /checkout' && req.body && req.body.type === 'in') aksi = 'Barang masuk';
       audit(aksi, (req.body && (req.body.nama || req.body.keterangan)) || (b && b.total != null ? 'Rp ' + b.total + ' · ' + (b.bayar === 'qris' ? 'QRIS' : 'Tunai') : ''), req.user ? req.user.nama : String((req.body && req.body.nama) || ''));
       save();
     }
@@ -159,7 +187,8 @@ const normNama = x => String(x).toLowerCase().replace(/\s+/g, ' ').trim();
 function clean(b){
   const n=v=>Math.max(0,+v||0), t=v=>String(v==null?'':v).trim();
   const o={nama:t(b.nama),satuan:t(b.satuan)||'pcs',isi:n(b.isi),beliDus:n(b.beliDus),beli:n(b.beli),jual:n(b.jual),jualDus:n(b.jualDus),stok:n(b.stok),gudang:n(b.gudang),min:n(b.min),kode:t(b.kode),kodeDus:t(b.kodeDus),kategori:t(b.kategori)};
-  if(o.isi<=0){o.isi=0;o.beliDus=0;o.jualDus=0;o.kodeDus='';o.stok+=o.gudang;o.gudang=0;}
+  o.stok+=o.gudang; delete o.gudang; // stok cuma satu (gudang lama ikut digabung)
+  if(o.isi<=0){o.isi=0;o.beliDus=0;o.jualDus=0;o.kodeDus='';}
   else if(o.beliDus&&!o.beli)o.beli=o.beliDus/o.isi;
   return o;
 }
@@ -188,22 +217,16 @@ app.put('/api/items/:id',(req,res)=>{
 app.delete('/api/items/:id',(req,res)=>{
   db.items=db.items.filter(i=>i.id!==req.params.id); save(); res.json({ok:true});
 });
-function snap(){return {s:db.items.map(i=>[i.id,i.stok,i.gudang||0]),t:db.tx.length}}
-function restore(x){x.s.forEach(([id,st,g])=>{const i=db.items.find(z=>z.id===id);if(i){i.stok=st;i.gudang=g}});db.tx.length=x.t}
-// stok warung = satuan (dijual). stok gudang = dus (belanjaan). Semua disimpan dalam satuan kecil.
+function snap(){return {s:db.items.map(i=>[i.id,i.stok]),t:db.tx.length}}
+function restore(x){x.s.forEach(([id,st])=>{const i=db.items.find(z=>z.id===id);if(i)i.stok=st});db.tx.length=x.t}
+// Stok cuma satu, disimpan dalam satuan kecil. Jual/masuk per dus = isi x satuan.
 function applyMove(type,it,unit,qty){
   if(unit==='dus'&&!(it.isi>0)) throw new Error(it.nama+': isi per dus belum diisi');
   const base=unit==='dus'?qty*it.isi:qty;
-  it.gudang=it.gudang||0;
   if(type==='out'){
-    let take=base;
-    if(unit==='dus'){const g=Math.min(it.gudang,take);it.gudang-=g;take-=g}
-    if(take>it.stok){
-      const dus=it.isi>0?Math.floor(it.gudang/it.isi):0;
-      throw new Error('Stok warung '+it.nama+' kurang (sisa '+it.stok+' '+it.satuan+')'+(unit!=='dus'&&dus>0?'. Di gudang ada '+dus+' dus, pindahkan ke warung dulu.':''));
-    }
-    it.stok-=take;
-  } else if(unit==='dus') it.gudang+=base; else it.stok+=base;
+    if(base>it.stok) throw new Error('Stok '+it.nama+' kurang (sisa '+it.stok+' '+it.satuan+')');
+    it.stok-=base;
+  } else it.stok+=base;
   const jual=unit==='dus'?(it.jualDus||it.jual*it.isi)/it.isi:it.jual;
   db.tx.push({id:uid(),t:Date.now(),itemId:it.id,nama:it.nama,type,qty:base,jual,beli:it.beli});
 }
@@ -216,16 +239,6 @@ app.post('/api/items/:id/move',(req,res)=>{
   try{ applyMove(req.body.type==='in'?'in':'out',it,req.body.unit==='dus'?'dus':'satuan',qty); }
   catch(e){ restore(sn); return res.status(400).json({error:e.message}); }
   save(); res.json(it);
-});
-// Pindahkan dus dari gudang ke warung (buka dus -> jadi satuan)
-app.post('/api/items/:id/pindah',(req,res)=>{
-  const it=db.items.find(i=>i.id===req.params.id);
-  if(!it) return res.status(404).json({error:'Tidak ada'});
-  if(!(it.isi>0)) return res.status(400).json({error:'Barang ini belum punya isi per dus'});
-  const dus=Math.abs(+req.body.qty||0), base=dus*it.isi;
-  if(!dus) return res.status(400).json({error:'Jumlah tidak valid'});
-  if(base>(it.gudang||0)) return res.status(400).json({error:'Stok gudang kurang (sisa '+(Math.floor((it.gudang||0)/it.isi))+' dus)'});
-  it.gudang-=base; it.stok+=base; save(); res.json(it);
 });
 app.post('/api/checkout',(req,res)=>{
   const type=req.body.type==='in'?'in':'out';
@@ -279,9 +292,7 @@ app.get('/api/report', (req, res) => {
     hariIni: sum(out.filter(t => t.t >= start)),
     mingguIni: sum(out.filter(t => t.t >= week)),
     terlaris: Object.entries(top).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([nama, qty]) => ({ nama, qty })),
-    nilaiStok: db.items.reduce((a, i) => a + i.beli * (i.stok + (i.gudang || 0)), 0),
-    nilaiWarung: db.items.reduce((a, i) => a + i.beli * i.stok, 0),
-    nilaiGudang: db.items.reduce((a, i) => a + i.beli * (i.gudang || 0), 0)
+    nilaiStok: db.items.reduce((a, i) => a + i.beli * i.stok, 0)
   });
 });
 

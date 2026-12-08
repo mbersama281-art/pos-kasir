@@ -319,22 +319,23 @@ dialog::backdrop{background:#0008}
 
 <dialog id="dlg">
   <b id="dlgTitle">Barang</b>
-  <label>Kategori<select id="f_kategori" onchange="if(this.value==='__baru')kategoriBaruForm();else{this.dataset.lama=this.value;isiSaranMerek()}"></select></label>
+  <label>Kategori<select id="f_kategori" onchange="if(this.value==='__baru')kategoriBaruForm();else{this.dataset.lama=this.value;isiSaranMerek();aturRokok()}"></select></label>
   <label>Merek<select id="f_merek" onchange="pilihMerek()"></select></label>
   <label>Nama barang<input id="f_nama" list="saranMerek" autocomplete="off" placeholder="pilih merek di atas, lalu tambah ukuran/rasa (mis. Goreng 85g)" onchange="tebakKategori()"></label><datalist id="saranMerek"></datalist>
   <div class="grid2">
     <label>Satuan kecil<select id="f_satuan"><option>pcs</option><option>bungkus</option><option>slop</option><option>botol</option><option>renteng</option><option>kg</option><option>liter</option><option>dus</option></select></label>
-    <label>Isi per dus (kosongkan kalau tidak ada dus)<input id="f_isi" type="number" inputmode="numeric" oninput="hitungBeli()"></label>
-    <label>Harga beli per dus<input id="f_beliDus" type="number" inputmode="numeric" oninput="hitungBeli()"></label>
+    <label>Satuan besar<select id="f_besar" onchange="gantiBesar()"><option>dus</option><option>slop</option><option>pak</option><option>karton</option><option>bal</option><option>krat</option><option>renteng</option></select></label>
+    <label>Isi per <span class="nmBesar">dus</span> (kosongkan kalau tidak ada)<input id="f_isi" type="number" inputmode="numeric" oninput="hitungBeli()"><span id="f_isiCepat" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"></span></label>
+    <label>Harga beli per <span class="nmBesar">dus</span><input id="f_beliDus" type="number" inputmode="numeric" oninput="hitungBeli()"></label>
     <label>Harga beli per satuan<input id="f_beli" type="number" inputmode="numeric"></label>
     <label>Harga jual per satuan<input id="f_jual" type="number" inputmode="numeric"></label>
-    <label>Harga jual per dus<input id="f_jualDus" type="number" inputmode="numeric"></label>
+    <label>Harga jual per <span class="nmBesar">dus</span><input id="f_jualDus" type="number" inputmode="numeric"></label>
     <label>Barcode satuan (opsional)<input id="f_kode" inputmode="numeric" placeholder="kosongkan kalau tidak ada"></label>
-    <label>Barcode dus (opsional)<input id="f_kodeDus" inputmode="numeric" placeholder="kosongkan kalau tidak ada"></label>
+    <label>Barcode <span class="nmBesar">dus</span> (opsional)<input id="f_kodeDus" inputmode="numeric" placeholder="kosongkan kalau tidak ada"></label>
     
     
     <label>Stok (satuan kecil)<input id="f_stok" type="number" inputmode="numeric"></label>
-    <label>Tambah stok dalam dus (opsional, ditambahkan ke stok)<input id="f_gudangDus" type="number" inputmode="decimal" placeholder="contoh: 2"></label>
+    <label>Tambah stok dalam <span class="nmBesar">dus</span> (opsional, ditambahkan ke stok)<input id="f_gudangDus" type="number" inputmode="decimal" placeholder="contoh: 2"></label>
     <label>Batas stok menipis<input id="f_min" type="number" inputmode="numeric" placeholder="contoh: 5"></label>
   </div>
   <p class="muted" id="f_hint"></p>
@@ -445,7 +446,7 @@ async function loadPenjualan(){
   try{
     penjualan=await api('/api/sales?n=100');
     const bisaBatal=ME&&ME.role!=='kasir';
-    $('penjList').innerHTML=penjualan.map(s=>`<div class="${s.batal?'batal':''}" style="padding:10px 0;border-top:1px solid var(--line)"><div class="row"><div><b>${s.lines.map(l=>l.qty+' '+(l.unit==='dus'?'dus':esc(l.satuan))+' '+esc(l.nama)).join(', ')}</b><div class="muted">${esc(noStruk(s))} • ${jam(s.t)} • <span class="badge" style="font-size:11px">${s.bayar==='qris'?'QRIS':'Tunai'}</span>${s.kasir?' • '+esc(s.kasir):''}</div></div><b class="pos">${rp(s.total)}</b></div>
+    $('penjList').innerHTML=penjualan.map(s=>`<div class="${s.batal?'batal':''}" style="padding:10px 0;border-top:1px solid var(--line)"><div class="row"><div><b>${s.lines.map(l=>l.qty+' '+(l.unit==='dus'?esc(besarBaris(l)):esc(l.satuan))+' '+esc(l.nama)).join(', ')}</b><div class="muted">${esc(noStruk(s))} • ${jam(s.t)} • <span class="badge" style="font-size:11px">${s.bayar==='qris'?'QRIS':'Tunai'}</span>${s.kasir?' • '+esc(s.kasir):''}</div></div><b class="pos">${rp(s.total)}</b></div>
       ${s.batal?`<div class="muted" style="color:#991b1b">❌ Dibatalkan ${jam(s.batal.t)}${s.batal.oleh?' oleh '+esc(s.batal.oleh):''}${s.batal.alasan?' · Alasan: '+esc(s.batal.alasan):''} · stok sudah dikembalikan</div>`:''}
       <div class="row" style="justify-content:flex-end;gap:6px;margin-top:6px"><button class="sm alt" onclick="lihatStruk('${s.id}')">🧾 Struk</button>${bisaBatal&&!s.batal?`<button class="sm red" onclick="batalJual('${s.id}')">Batalkan</button>`:''}</div></div>`).join('')||'<p class="muted">Belum ada penjualan.</p>';
   }catch(e){toast(e.message)}
@@ -454,7 +455,7 @@ let kats=[],penjualan=[],strukAktif=null;
 function noStruk(s){return '#'+(s.no||String(s.id).slice(-6).toUpperCase())}
 function strukHtml(s){
   const P=getProfil(),tgl=new Date(s.t).toLocaleString('id-ID',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Jakarta'});
-  const baris=s.lines.map(l=>`<div>${esc(l.nama)}</div><div class="r"><span>${l.qty} ${l.unit==='dus'?'dus':esc(l.satuan)} x ${rp(l.harga).replace('Rp ','')}</span><span>${rp(l.harga*l.qty).replace('Rp ','')}</span></div>`).join('');
+  const baris=s.lines.map(l=>`<div>${esc(l.nama)}</div><div class="r"><span>${l.qty} ${l.unit==='dus'?esc(besarBaris(l)):esc(l.satuan)} x ${rp(l.harga).replace('Rp ','')}</span><span>${rp(l.harga*l.qty).replace('Rp ','')}</span></div>`).join('');
   const kembali=s.bayar==='tunai'&&s.diterima>=s.total?`<div class="r"><span>Tunai</span><span>${rp(s.diterima)}</span></div><div class="r"><span>Kembali</span><span>${rp(s.diterima-s.total)}</span></div>`:`<div class="r"><span>Bayar</span><span>${s.bayar==='qris'?'QRIS':'Tunai'}</span></div>`;
   return `<div class="struk"><div class="c"><b style="font-size:14px">${esc(P.warung||namaWarung())}</b>${P.alamat?'<div>'+esc(P.alamat)+'</div>':''}${P.hp?'<div>'+esc(P.hp)+'</div>':''}</div><hr>
     <div class="r"><span>No ${esc(noStruk(s))}</span><span>${esc(tgl)}</span></div>${s.kasir?'<div>Kasir: '+esc(s.kasir)+'</div>':''}<hr>
@@ -507,14 +508,14 @@ function pilihMerek(){
   if(v==='__tulis'){$('f_merek').value='';nm.focus();toast('Tulis nama barangnya langsung di kolom Nama barang');return}
   if(!v)return;
   const [kat,m]=[v.slice(0,v.indexOf('|')),v.slice(v.indexOf('|')+1)],sel=$('f_kategori');
-  if(sel.value!==kat){sel.value=kat;sel.dataset.lama=kat;isiSaranMerek();$('f_merek').value=v}
+  if(sel.value!==kat){sel.value=kat;sel.dataset.lama=kat;isiSaranMerek();$('f_merek').value=v;aturRokok()}
   nm.value=m+' ';nm.focus();nm.setSelectionRange(nm.value.length,nm.value.length);
 }
 // Kalau kategori belum dipilih, pilihkan otomatis dari merek yang diketik
 function tebakKategori(){
   const sel=$('f_kategori'),n=$('f_nama').value.trim().toLowerCase();if(sel.value||!n)return isiSaranMerek();
   const cocok=m=>{m=m.toLowerCase();return n===m||n.startsWith(m+' ')};
-  const k=kats.find(k=>(k.merek||[]).some(cocok));if(k){sel.value=k.nama;sel.dataset.lama=k.nama}isiSaranMerek();
+  const k=kats.find(k=>(k.merek||[]).some(cocok));if(k){sel.value=k.nama;sel.dataset.lama=k.nama;aturRokok()}isiSaranMerek();
 }
 function isiPilihanKategori(pilih){
   const sel=$('f_kategori');
@@ -661,7 +662,7 @@ function namaWarung(){return getProfil().warung||localStorage.namaWarung||'Maju 
 function applyNama(){
   const P=getProfil();
   document.querySelectorAll('.nmw').forEach(e=>e.textContent=namaWarung());
-  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v25';
+  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v26';
   document.title=namaWarung();
 }
 function renderProfil(){
@@ -785,7 +786,7 @@ function cariBarang(){
   const nama=urai($('kcode').value).nama,box=$('ksug');
   if(!norm(nama)||bentukBarcode($('kcode').value)){box.innerHTML='';return}
   const m=cariCocok(nama,items);
-  box.innerHTML=m.length?m.map(x=>{const it=x.it;return `<div class="row" style="padding:8px 0;border-top:1px solid var(--line);gap:6px"><div style="min-width:0"><b>${esc(it.nama)}</b><div class="muted">stok ${esc(stokTxt(it))}</div></div><div class="row" style="gap:6px"><button class="sm" onclick="tambahBarang('${it.id}','satuan')">+ ${esc(it.satuan)}</button>${it.isi>0?`<button class="sm alt" onclick="tambahBarang('${it.id}','dus')">+ dus</button>`:''}</div></div>`}).join(''):`<p class="muted" style="margin:8px 0 0">Belum ada barang bernama "${esc(nama)}".${ME&&ME.role!=='kasir'?' <a href="#" onclick="barangBaruDariCari();return false">Simpan sebagai barang baru</a>':' Hubungi admin untuk menambahkannya.'}</p>`;
+  box.innerHTML=m.length?m.map(x=>{const it=x.it;return `<div class="row" style="padding:8px 0;border-top:1px solid var(--line);gap:6px"><div style="min-width:0"><b>${esc(it.nama)}</b><div class="muted">stok ${esc(stokTxt(it))}</div></div><div class="row" style="gap:6px"><button class="sm" onclick="tambahBarang('${it.id}','satuan')">+ ${esc(it.satuan)}</button>${it.isi>0?`<button class="sm alt" onclick="tambahBarang('${it.id}','dus')">+ ${esc(BS(it))}</button>`:''}</div></div>`}).join(''):`<p class="muted" style="margin:8px 0 0">Belum ada barang bernama "${esc(nama)}".${ME&&ME.role!=='kasir'?' <a href="#" onclick="barangBaruDariCari();return false">Simpan sebagai barang baru</a>':' Hubungi admin untuk menambahkannya.'}</p>`;
 }
 function tambahBarang(id,unit){const q=urai($('kcode').value).qty;addCart(id,unit,q>0?q:1);$('kcode').value='';$('ksug').innerHTML='';$('kcode').focus()}
 function enterBarang(){
@@ -824,7 +825,7 @@ function addCode(c){
 async function simpanAssign(){
   const it=items.find(i=>i.id===$('asItem').value), u=$('asUnit').value;
   if(!it){toast('Pilih barang');return}
-  if(u==='dus'&&!(it.isi>0)){toast('Isi per dus barang ini belum diisi. Edit barangnya dulu.');return}
+  if(u==='dus'&&!(it.isi>0)){toast('Isi per '+BS(it)+' barang ini belum diisi. Edit barangnya dulu.');return}
   try{
     await api('/api/items/'+it.id,'PUT',u==='dus'?{kodeDus:pendingCode}:{kode:pendingCode});
     items=await api('/api/items'); dlgAssign.close(); addCart(it.id,u,1);
@@ -836,19 +837,24 @@ function addCart(id,unit,q){
   if(navigator.vibrate) navigator.vibrate(40);
   renderKasir();
 }
+// Ganti jual per satuan kecil / kemasan besar di keranjang (gabung kalau barang & unit yang sama sudah ada)
+function gantiUnitCart(idx,unit){
+  const l=cart[idx],o=cart.find((x,i)=>i!==idx&&x.itemId===l.itemId&&x.unit===unit);
+  if(o){o.qty+=l.qty;cart.splice(idx,1)}else l.unit=unit;renderKasir();
+}
 function renderKasir(){
   const gud=kMode!=='out';
   $('kTitle').textContent=gud?'Barang Masuk':'Kasir Scan';
   $('bayarBox').classList.toggle('hide',gud);
   $('bTunai').className=bayar==='tunai'?'':'alt'; $('bQris').className=bayar==='qris'?'':'alt';
   $('tunaiBox').classList.toggle('hide',bayar!=='tunai');
-  $('kinfo').textContent={out:'Jual: stok langsung berkurang (1 dus = isi per dus dalam satuan).',in:'Barang masuk dari belanja: satuan atau dus langsung ditambahkan ke stok.'}[kMode];
+  $('kinfo').textContent={out:'Jual: stok langsung berkurang (1 dus/slop = isinya dalam satuan kecil).',in:'Barang masuk dari belanja: satuan atau dus/slop langsung ditambahkan ke stok.'}[kMode];
   let total=0,dus=0;
   $('kcart').innerHTML=cart.map((l,idx)=>{
     const it=items.find(i=>i.id===l.itemId); if(!it) return '';
     const h=hargaUnit(it,l.unit); total+=h*l.qty; dus+=l.unit==='dus'?l.qty:0;
-    return `<div class="card"><div class="row"><div><b>${esc(it.nama)}</b><div class="muted">${l.unit==='dus'?'per dus (isi '+it.isi+')':'per '+esc(it.satuan)}${' • '+rp(h)}</div></div>
-      <div class="row"><input type="number" inputmode="numeric" min="1" value="${l.qty}" style="width:80px;margin:0" onchange="cart[${idx}].qty=Math.max(0,+this.value||0);renderKasir()">
+    return `<div class="card"><div class="row"><div><b>${esc(it.nama)}</b><div class="muted">${l.unit==='dus'?'per '+esc(BS(it))+' (isi '+it.isi+')':'per '+esc(it.satuan)}${' • '+rp(h)}</div></div>
+      <div class="row">${it.isi>0?`<select style="width:auto;margin:0" onchange="gantiUnitCart(${idx},this.value)"><option value="satuan"${l.unit==='satuan'?' selected':''}>${esc(it.satuan)}</option><option value="dus"${l.unit==='dus'?' selected':''}>${esc(BS(it))} (isi ${it.isi})</option></select>`:''}<input type="number" inputmode="numeric" min="1" value="${l.qty}" style="width:80px;margin:0" onchange="cart[${idx}].qty=Math.max(0,+this.value||0);renderKasir()">
       <button class="sm red" onclick="cart.splice(${idx},1);renderKasir()">✕</button></div></div></div>`;
   }).join('')||'<p class="muted" style="text-align:center">Belum ada barang. Ketik nama barang untuk mulai.</p>';
   $('ktotal').textContent=kMode==='out'?'Total jual: '+rp(total):'Total modal: '+rp(total);
@@ -914,7 +920,7 @@ function renderOrd(){
     const total=o.lines.reduce((a,l)=>a+(l.harga||0)*l.qty,0);
     return `<div class="card"><div class="row"><b>${esc(o.nama)}</b><span class="badge ${o.status==='baru'?'low':''}">${o.status==='baru'?'Dipesan':'Sudah datang'}</span></div>
       <div class="muted">${new Date(o.t).toLocaleDateString('id-ID')}</div>
-      <div style="margin-top:6px">${o.lines.map(l=>`${l.qty} ${l.unit==='dus'?'dus':esc(l.satuan)} ${esc(l.nama)}`).join('<br>')}</div>
+      <div style="margin-top:6px">${o.lines.map(l=>`${l.qty} ${l.unit==='dus'?esc(besarBaris(l)):esc(l.satuan)} ${esc(l.nama)}`).join('<br>')}</div>
       ${o.catatan?`<div class="muted" style="margin-top:6px">📝 ${esc(o.catatan)}</div>`:''}
       ${total?`<div class="muted" style="margin-top:6px">Perkiraan modal ${rp(total)}</div>`:''}
       <div class="row" style="margin-top:10px">
@@ -922,7 +928,7 @@ function renderOrd(){
         <button class="sm red" onclick="hapusOrd('${o.id}')">Hapus</button></div></div>`;
   }).join('')||'<p class="muted" style="text-align:center">Belum ada pesanan ke gudang.</p>';
 }
-function unitOpts(it){return `<option value="satuan">${esc(it.satuan)}</option>${it.isi>0?`<option value="dus">dus (isi ${it.isi})</option>`:''}`}
+function unitOpts(it){return `<option value="satuan">${esc(it.satuan)}</option>${it.isi>0?`<option value="dus">${esc(BS(it))} (isi ${it.isi})</option>`:''}`}
 function openOrd(){
   $('o_nama').value='';$('o_cat').value='';$('ordLines').innerHTML='';
   if(!items.length){toast('Isi data stok barang dulu');return}
@@ -960,7 +966,7 @@ function renderStok(){
   $('list').innerHTML = list.map(i=>`
     <div class="card">
       <div class="row">
-        <div><b>${esc(i.nama)}</b>${i.kategori?` <span class="badge" style="font-size:11px;background:#e4eaf7;color:#334">${esc(i.kategori)}</span>`:''}<div class="muted">Jual ${rp(i.jual)}/${esc(i.satuan)}${i.isi>0?' • '+rp(i.jualDus||i.jual*i.isi)+'/dus':''} • Modal ${rp(i.beli)}</div></div>
+        <div><b>${esc(i.nama)}</b>${i.kategori?` <span class="badge" style="font-size:11px;background:#e4eaf7;color:#334">${esc(i.kategori)}</span>`:''}<div class="muted">Jual ${rp(i.jual)}/${esc(i.satuan)}${i.isi>0?' • '+rp(i.jualDus||i.jual*i.isi)+'/'+esc(BS(i)):''} • Modal ${rp(i.beli)}</div></div>
         <span class="badge ${i.stok<=i.min?'low':''}">${stokTxt(i)}</span>
       </div>
       <div class="row" style="margin-top:10px">
@@ -974,18 +980,34 @@ const esc = s => String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
 
 async function gerak(id,type){
   const it=items.find(i=>i.id===id)||{satuan:'pcs',isi:0};
-  const q=await tanya({judul:(type==='out'?'Jual ':'Barang masuk: ')+(it.nama||''),pesan:'Stok sekarang '+stokTxt(it)+'. '+(type==='out'?'Stok langsung berkurang setelah disimpan.':'Stok langsung bertambah setelah disimpan, dan tercatat di Riwayat Aktivitas.'),input:true,inputmode:'decimal',nilai:'1',label:'Jumlah (per '+it.satuan+')'+(it.isi>0?'. Tambah "d" untuk dus, mis. 2d':''),ok:type==='out'?'Jual':'Tambah stok'});
+  const q=await tanya({judul:(type==='out'?'Jual ':'Barang masuk: ')+(it.nama||''),pesan:'Stok sekarang '+stokTxt(it)+'. '+(type==='out'?'Stok langsung berkurang setelah disimpan.':'Stok langsung bertambah setelah disimpan, dan tercatat di Riwayat Aktivitas.'),input:true,inputmode:'decimal',nilai:'1',label:'Jumlah (per '+it.satuan+')'+(it.isi>0?'. Tambah "'+BS(it)[0]+'" untuk '+BS(it)+', mis. 2'+BS(it)[0]:''),ok:type==='out'?'Jual':'Tambah stok'});
   if(!q) return;
-  const m=String(q).trim().match(/^(\d+(?:[.,]\d+)?)\s*(d|dus)?$/i);
+  const m=String(q).trim().match(/^(\d+(?:[.,]\d+)?)\s*([a-z]+)?$/i);
+  if(m&&m[2]&&!['d','dus',BS(it)[0],BS(it)].includes(m[2].toLowerCase())){toast('Format salah');return}
   if(!m){toast('Format salah');return}
   try{ await api('/api/items/'+id+'/move','POST',{type,qty:m[1].replace(',','.'),unit:m[2]?'dus':'satuan'}); toast(type==='out'?'Tercatat terjual ✅':'Stok bertambah ✅'); load(); }
   catch(e){toast(e.message)}
+}
+// Nama kemasan besar per barang (dus, slop, pak, ...). Data lama tanpa isian = dus.
+const BS=it=>(it&&it.besar)||'dus';
+// Baris penjualan/pesanan: pakai nama kemasan yang tersimpan, atau dari barangnya
+const besarBaris=l=>l.besar||BS(items.find(i=>i.id===l.itemId));
+// Rokok: kemasan besarnya slop (isi 10 bungkus), bukan dus
+function aturRokok(){
+  if(!/rokok/i.test($('f_kategori').value))return;
+  $('f_besar').value='slop';if($('f_satuan').value==='pcs'||$('f_satuan').value==='slop')$('f_satuan').value='bungkus';if(!$('f_isi').value)$('f_isi').value=10;gantiBesar();
+}
+const ISI_CEPAT={slop:[10,12],dus:[12,24,40,48],renteng:[10,12],pak:[5,10,20],karton:[12,24,48],bal:[10,20],krat:[12,24]};
+function gantiBesar(){
+  const b=$('f_besar').value;document.querySelectorAll('#dlg .nmBesar').forEach(e=>e.textContent=b);
+  $('f_isiCepat').innerHTML=(ISI_CEPAT[b]||[]).map(n=>`<button type="button" class="sm alt" style="padding:4px 10px" onclick="$('f_isi').value=${n};hitungBeli()">${n}</button>`).join('');
+  hitungBeli();
 }
 function stokTxt(i){
   const st=+i.stok||0;
   if(!(i.isi>0)||st<i.isi) return st+' '+i.satuan;
   const d=Math.floor(st/i.isi),r=Math.round((st-d*i.isi)*100)/100;
-  return st+' '+i.satuan+' ('+d+' dus'+(r?' + '+r:'')+')';
+  return st+' '+i.satuan+' ('+d+' '+BS(i)+(r?' + '+r:'')+')';
 }
 
 function openForm(id, pre){
@@ -996,21 +1018,23 @@ function openForm(id, pre){
   $('f_nama').value=it.nama||'';isiPilihanKategori(it.kategori||''); $('f_satuan').value=it.satuan||'pcs';
   ['isi','beliDus','beli','jual','jualDus','kode','kodeDus','min'].forEach(k=>set(k,it[k]));
   $('f_stok').value = it.stok??''; $('f_gudangDus').value = '';
+  $('f_besar').value=BS(it);gantiBesar();aturRokok();
   $('btnDel').style.display = id?'':'none';
   hitungBeli(); dlg.showModal();
 }
 function hitungBeli(){
   const isi=+$('f_isi').value, bd=+$('f_beliDus').value;
   if(isi>0&&bd>0) $('f_beli').value=Math.round(bd/isi);
-  $('f_hint').textContent=isi>0?'1 dus = '+isi+' '+$('f_satuan').value+'. Menambah/mengurangi 1 dus berarti '+isi+' satuan sekaligus.':'';
+  const b=$('f_besar').value;
+  $('f_hint').textContent=isi>0?'1 '+b+' = '+isi+' '+$('f_satuan').value+'. Menambah/mengurangi 1 '+b+' berarti '+isi+' '+$('f_satuan').value+' sekaligus.':'';
 }
 async function simpan(){
   const kd=$('f_kode').value.trim(),kdd=$('f_kodeDus').value.trim();
-  if(kd&&kd===kdd){toast('Barcode satuan dan barcode dus tidak boleh sama. Kosongkan salah satunya atau beri kode berbeda.');return}
+  if(kd&&kd===kdd){toast('Barcode satuan dan barcode '+$('f_besar').value+' tidak boleh sama. Kosongkan salah satunya atau beri kode berbeda.');return}
   const isi=+$('f_isi').value,bd=+$('f_beliDus').value,bs=+$('f_beli').value,jd=+$('f_jualDus').value,js=+$('f_jual').value;
-  if(isi>0&&((bd&&bs&&bd<bs)||(jd&&js&&jd<js))&&!await konfirmasi('Harga per dus lebih kecil dari harga per satuan. Mungkin ada angka nol yang kurang (mis. 120 seharusnya 120000). Tetap simpan?'))return;
+  if(isi>0&&((bd&&bs&&bd<bs)||(jd&&js&&jd<js))&&!await konfirmasi('Harga per '+$('f_besar').value+' lebih kecil dari harga per satuan. Mungkin ada angka nol yang kurang (mis. 120 seharusnya 120000). Tetap simpan?'))return;
   if($('f_kategori').value==='__baru')$('f_kategori').value='';
-  const body={}; ['nama','kategori','satuan','isi','beliDus','beli','jual','jualDus','kode','kodeDus','stok','min'].forEach(k=>body[k]=$('f_'+k).value);
+  const body={}; ['nama','kategori','satuan','besar','isi','beliDus','beli','jual','jualDus','kode','kodeDus','stok','min'].forEach(k=>body[k]=$('f_'+k).value);
   body.gudang=Math.round((+$('f_gudangDus').value||0)*(+$('f_isi').value||0));
   try{
     await api(editId?'/api/items/'+editId:'/api/items',editId?'PUT':'POST',body);

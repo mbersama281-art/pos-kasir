@@ -111,6 +111,8 @@ function isiKategoriStandar(t) {
   t.kategoriStandar = VERSI_KATEGORI; return true;
 }
 if (Object.values(root.toko).map(isiKategoriStandar).some(Boolean)) { save(); console.log('Kategori umum warung ditambahkan'); }
+// Kemasan besar per barang (dus/slop/...). Rokok lama yang belum punya isian jadi slop.
+for (const t of Object.values(root.toko)) for (const i of t.items) if (!i.besar) i.besar = /rokok/i.test(i.kategori || '') ? 'slop' : 'dus';
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
 // ---- Login nama + password, dengan peran: pemilik / admin / kasir ----
@@ -283,9 +285,10 @@ app.get('/api/items', (req, res) => res.json(T().items));
 const normNama = x => String(x).toLowerCase().replace(/\s+/g, ' ').trim();
 function clean(b){
   const n=v=>Math.max(0,+v||0), t=v=>String(v==null?'':v).trim();
-  const o={nama:t(b.nama),satuan:t(b.satuan)||'pcs',isi:n(b.isi),beliDus:n(b.beliDus),beli:n(b.beli),jual:n(b.jual),jualDus:n(b.jualDus),stok:n(b.stok),gudang:n(b.gudang),min:n(b.min),kode:t(b.kode),kodeDus:t(b.kodeDus),kategori:t(b.kategori)};
+  const o={nama:t(b.nama),satuan:t(b.satuan)||'pcs',isi:n(b.isi),beliDus:n(b.beliDus),beli:n(b.beli),jual:n(b.jual),jualDus:n(b.jualDus),stok:n(b.stok),gudang:n(b.gudang),min:n(b.min),kode:t(b.kode),kodeDus:t(b.kodeDus),kategori:t(b.kategori),besar:t(b.besar).slice(0,20)||(/rokok/i.test(t(b.kategori))?'slop':'dus')};
   o.stok+=o.gudang; delete o.gudang; // stok cuma satu (gudang lama ikut digabung)
   if(o.isi<=0){o.isi=0;o.beliDus=0;o.jualDus=0;o.kodeDus='';}
+  if(/rokok/i.test(o.kategori))o.besar='slop'; // rokok selalu per slop
   else if(o.beliDus&&!o.beli)o.beli=o.beliDus/o.isi;
   return o;
 }
@@ -322,10 +325,10 @@ function snap(){return {s:T().items.map(i=>[i.id,i.stok]),t:T().tx.length}}
 function restore(x){x.s.forEach(([id,st])=>{const i=T().items.find(z=>z.id===id);if(i)i.stok=st});T().tx.length=x.t}
 // Catat perubahan stok ke Riwayat Aktivitas dengan rincian barangnya (menggantikan catatan otomatis yang kurang rinci).
 function catatStok(req,res,aksi,detail){audit(T(),aksi,detail,req.user?req.user.nama:'');res.locals.sudahDicatat=true}
-const rincian=(lines)=>lines.map(l=>{const it=T().items.find(i=>i.id===l.itemId)||{};return l.qty+' '+(l.unit==='dus'?'dus':(it.satuan||l.satuan||''))+' '+(it.nama||l.nama||'')+(it.id?' (stok jadi '+it.stok+')':'')}).join(', ');
+const rincian=(lines)=>lines.map(l=>{const it=T().items.find(i=>i.id===l.itemId)||{};return l.qty+' '+(l.unit==='dus'?(l.besar||it.besar||'dus'):(it.satuan||l.satuan||''))+' '+(it.nama||l.nama||'')+(it.id?' (stok jadi '+it.stok+')':'')}).join(', ');
 // Stok cuma satu, disimpan dalam satuan kecil. Jual/masuk per dus = isi x satuan.
 function applyMove(type,it,unit,qty,saleId){
-  if(unit==='dus'&&!(it.isi>0)) throw new Error(it.nama+': isi per dus belum diisi');
+  if(unit==='dus'&&!(it.isi>0)) throw new Error(it.nama+': isi per '+(it.besar||'dus')+' belum diisi');
   const base=unit==='dus'?qty*it.isi:qty;
   if(type==='out'){
     if(base>it.stok) throw new Error('Stok '+it.nama+' kurang (sisa '+it.stok+' '+it.satuan+')');
@@ -352,14 +355,14 @@ app.post('/api/checkout',(req,res)=>{
   for(const l of lines){
     const it=T().items.find(i=>i.id===l.itemId);
     if(!it) return res.status(400).json({error:'Ada barang yang sudah dihapus'});
-    if(l.unit==='dus'&&!(it.isi>0)) return res.status(400).json({error:it.nama+': isi per dus belum diisi'});
+    if(l.unit==='dus'&&!(it.isi>0)) return res.status(400).json({error:it.nama+': isi per '+(it.besar||'dus')+' belum diisi'});
   }
   const sn=snap(), saleId=type==='out'?uid():'';
   try{ for(const l of lines) applyMove(type,T().items.find(i=>i.id===l.itemId),l.unit,l.qty,saleId); }
   catch(e){ restore(sn); return res.status(400).json({error:e.message}); }
   let total=0; const bayar=req.body.bayar==='qris'?'qris':'tunai';
   if(type==='out'){
-    const sl=lines.map(l=>{const it=T().items.find(i=>i.id===l.itemId);const harga=l.unit==='dus'?(it.jualDus||it.jual*it.isi):it.jual;total+=harga*l.qty;return{itemId:it.id,nama:it.nama,unit:l.unit,satuan:it.satuan,qty:l.qty,base:l.unit==='dus'?l.qty*it.isi:l.qty,harga}});
+    const sl=lines.map(l=>{const it=T().items.find(i=>i.id===l.itemId);const harga=l.unit==='dus'?(it.jualDus||it.jual*it.isi):it.jual;total+=harga*l.qty;return{itemId:it.id,nama:it.nama,unit:l.unit,satuan:it.satuan,besar:it.besar||'dus',qty:l.qty,base:l.unit==='dus'?l.qty*it.isi:l.qty,harga}});
     const no=T().sales.reduce((m,x)=>Math.max(m,x.no||0),0)+1;
     const sale={id:saleId,no,t:Date.now(),bayar,total,diterima:+req.body.diterima||0,kasir:req.user?req.user.nama:'',lines:sl};
     // QRIS: cocokkan otomatis dengan pembayaran masuk (nominal sama, 30 menit terakhir, bukan simulasi)
@@ -392,7 +395,7 @@ app.post('/api/sales/:id/batal',(req,res)=>{
   txs.forEach(t=>{delete t._pakai;t.batal=true});
   s.batal={t:Date.now(),oleh:req.user?req.user.nama:'',alasan};
   const nomor=s.no?'#'+s.no:'#'+s.id.slice(-6).toUpperCase();
-  audit(T(),'Transaksi dibatalkan','Struk '+nomor+' · '+jamWib(s.t)+' · Rp '+s.total+' · Alasan: '+(alasan||'-')+' · stok dikembalikan'+(hilang.length?' (kecuali barang terhapus: '+hilang.join(', ')+')':'')+' · '+s.lines.map(l=>l.qty+' '+(l.unit==='dus'?'dus':l.satuan)+' '+l.nama).join(', '),req.user?req.user.nama:'');
+  audit(T(),'Transaksi dibatalkan','Struk '+nomor+' · '+jamWib(s.t)+' · Rp '+s.total+' · Alasan: '+(alasan||'-')+' · stok dikembalikan'+(hilang.length?' (kecuali barang terhapus: '+hilang.join(', ')+')':'')+' · '+s.lines.map(l=>l.qty+' '+(l.unit==='dus'?(l.besar||'dus'):l.satuan)+' '+l.nama).join(', '),req.user?req.user.nama:'');
   res.locals.sudahDicatat=true;
   save(); res.json(s);
 });
@@ -481,7 +484,7 @@ app.post('/api/orders', (req, res) => {
     const it = T().items.find(i => i.id === l.itemId);
     if (!it || !(+l.qty > 0)) return null;
     const unit = l.unit === 'dus' && it.isi > 0 ? 'dus' : 'satuan';
-    return { itemId: it.id, nama: it.nama, satuan: it.satuan, unit, qty: +l.qty,
+    return { itemId: it.id, nama: it.nama, satuan: it.satuan, besar: it.besar || 'dus', unit, qty: +l.qty,
       harga: unit === 'dus' ? (it.beliDus || it.beli * it.isi) : it.beli };
   }).filter(Boolean);
   if (!lines.length) return res.status(400).json({ error: 'Pilih minimal 1 barang' });

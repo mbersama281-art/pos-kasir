@@ -330,9 +330,8 @@ dialog::backdrop{background:#0008}
     <label>Harga beli per satuan<input id="f_beli" type="number" inputmode="numeric"></label>
     <label>Harga jual per satuan<input id="f_jual" type="number" inputmode="numeric"></label>
     <label>Harga jual per <span class="nmBesar">dus</span><input id="f_jualDus" type="number" inputmode="numeric"></label>
-    <label>Barcode satuan (opsional)<span style="display:flex;gap:6px"><input id="f_kode" inputmode="numeric" placeholder="scan atau ketik" style="flex:1;min-width:0"><button type="button" class="sm alt" style="margin:0" onclick="scanKeForm('f_kode')" title="Scan pakai kamera">📷 Scan</button></span></label>
-    <label>Barcode <span class="nmBesar">dus</span> (opsional)<span style="display:flex;gap:6px"><input id="f_kodeDus" inputmode="numeric" placeholder="scan atau ketik" style="flex:1;min-width:0"><button type="button" class="sm alt" style="margin:0" onclick="scanKeForm('f_kodeDus')" title="Scan pakai kamera">📷 Scan</button></span></label>
-    <div id="f_scanBox" class="hide" style="grid-column:1/-1"><video id="f_video" playsinline muted style="width:100%;border-radius:10px"></video><div class="row" style="margin-top:6px"><span class="muted" id="f_scanInfo">Arahkan kamera ke barcode…</span><button type="button" class="sm alt" onclick="stopScanForm()">Tutup kamera</button></div></div>
+    <label>Barcode satuan (opsional)<span style="display:flex;gap:6px"><input id="f_kode" oninput="statusScan()" inputmode="numeric" placeholder="scan atau ketik" style="flex:1;min-width:0"><button type="button" class="sm alt" style="margin:0" onclick="scanKeForm('f_kode')" title="Scan pakai kamera">📷 Scan</button></span></label>
+    <label>Barcode <span class="nmBesar">dus</span> (opsional)<span style="display:flex;gap:6px"><input id="f_kodeDus" oninput="statusScan()" inputmode="numeric" placeholder="scan atau ketik" style="flex:1;min-width:0"><button type="button" class="sm alt" style="margin:0" onclick="scanKeForm('f_kodeDus')" title="Scan pakai kamera">📷 Scan</button></span></label>
     
     
     <label>Stok (satuan kecil)<input id="f_stok" type="number" inputmode="numeric"></label>
@@ -340,6 +339,11 @@ dialog::backdrop{background:#0008}
     <label>Batas stok menipis<input id="f_min" type="number" inputmode="numeric" placeholder="contoh: 5"></label>
   </div>
   <p class="muted" id="f_hint"></p>
+  <div id="f_langkahScan" style="border:1px dashed var(--line);border-radius:12px;padding:10px 12px;margin-top:10px">
+    <div class="row" style="gap:8px;flex-wrap:wrap"><div><b>Scan barcode dulu</b><div class="muted" id="f_statusScan">Barang tanpa barcode? Lewati saja, langsung Simpan.</div></div>
+    <button type="button" onclick="scanDulu()">📷 Scan barcode</button></div>
+    <div id="f_scanBox" class="hide" style="margin-top:8px"><video id="f_video" playsinline muted style="width:100%;max-height:45vh;object-fit:cover;border-radius:10px"></video><div class="row" style="margin-top:6px"><span class="muted" id="f_scanInfo">Arahkan kamera ke barcode…</span><button type="button" class="sm alt" onclick="stopScanForm()">Tutup kamera</button></div></div>
+  </div>
   <div class="row" style="margin-top:14px">
     <button class="red sm" id="btnDel" onclick="hapus()">Hapus</button>
     <span><button class="alt" onclick="dlg.close()">Batal</button> <button onclick="simpan()">Simpan</button></span>
@@ -914,10 +918,16 @@ async function scanKeForm(field){
     fCam=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});
     const v=$('f_video');v.srcObject=fCam;$('f_scanBox').classList.remove('hide');$('f_scanInfo').textContent='Arahkan kamera ke barcode '+(field==='f_kode'?'satuan':$('f_besar').value)+'…';await v.play();
     const det=new BarcodeDetector();
-    fTimer=setInterval(async()=>{try{const r=await det.detect(v);if(r[0]&&r[0].rawValue){$(field).value=r[0].rawValue.trim();stopScanForm();if(navigator.vibrate)navigator.vibrate(60);toast('Barcode terbaca: '+$(field).value+' ✅')}}catch(e){}},300);
+    fTimer=setInterval(async()=>{try{const r=await det.detect(v);if(r[0]&&r[0].rawValue){$(field).value=r[0].rawValue.trim();stopScanForm();statusScan();if(navigator.vibrate)navigator.vibrate(60);toast('Barcode terbaca: '+$(field).value+' ✅')}}catch(e){}},300);
   }catch(e){stopScanForm();toast('Kamera tidak bisa dibuka: '+e.message)}
 }
 dlg.addEventListener('close',()=>stopScanForm());
+// Langkah "Scan barcode dulu" sebelum Simpan: isi barcode satuan dulu, lalu barcode kemasan besar kalau ada isinya
+function scanDulu(){scanKeForm(!$('f_kode').value.trim()||!(+$('f_isi').value>0)||$('f_kodeDus').value.trim()?'f_kode':'f_kodeDus')}
+function statusScan(){
+  const k=$('f_kode').value.trim(),kd=$('f_kodeDus').value.trim();
+  $('f_statusScan').textContent=k||kd?'✅ Barcode: '+[k&&'satuan '+k,kd&&$('f_besar').value+' '+kd].filter(Boolean).join(' · ')+(k&&!kd&&+$('f_isi').value>0?' — scan lagi untuk barcode '+$('f_besar').value+' (kalau ada)':''):'Barang tanpa barcode? Lewati saja, langsung Simpan.';
+}
 function stopScanForm(){
   if(fTimer){clearInterval(fTimer);fTimer=null}
   if(fCam){fCam.getTracks().forEach(t=>t.stop());fCam=null}
@@ -1038,7 +1048,7 @@ function openForm(id, pre){
   $('f_nama').value=it.nama||'';isiPilihanKategori(it.kategori||''); $('f_satuan').value=it.satuan||'pcs';
   ['isi','beliDus','beli','jual','jualDus','kode','kodeDus','min'].forEach(k=>set(k,it[k]));
   $('f_stok').value = it.stok??''; $('f_gudangDus').value = '';
-  $('f_besar').value=BS(it);gantiBesar();aturRokok();
+  $('f_besar').value=BS(it);gantiBesar();aturRokok();statusScan();
   $('btnDel').style.display = id?'':'none';
   hitungBeli(); dlg.showModal();
 }

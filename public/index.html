@@ -325,7 +325,7 @@ dialog::backdrop{background:#0008}
   <div class="grid2">
     <label>Satuan kecil<select id="f_satuan"><option>pcs</option><option>bungkus</option><option>slop</option><option>botol</option><option>renteng</option><option>kg</option><option>liter</option><option>dus</option></select></label>
     <label>Satuan besar<select id="f_besar" onchange="gantiBesar()"><option>dus</option><option>slop</option><option>pak</option><option>karton</option><option>bal</option><option>krat</option><option>renteng</option></select></label>
-    <label>Isi per <span class="nmBesar">dus</span> (kosongkan kalau tidak ada)<input id="f_isi" type="number" inputmode="numeric" oninput="hitungBeli()"></label>
+    <label>Isi per <span class="nmBesar">dus</span> (kosongkan kalau tidak ada)<input id="f_isi" type="number" inputmode="numeric" oninput="hitungBeli()"><span id="f_isiCepat" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"></span></label>
     <label>Harga beli per <span class="nmBesar">dus</span><input id="f_beliDus" type="number" inputmode="numeric" oninput="hitungBeli()"></label>
     <label>Harga beli per satuan<input id="f_beli" type="number" inputmode="numeric"></label>
     <label>Harga jual per satuan<input id="f_jual" type="number" inputmode="numeric"></label>
@@ -837,6 +837,11 @@ function addCart(id,unit,q){
   if(navigator.vibrate) navigator.vibrate(40);
   renderKasir();
 }
+// Ganti jual per satuan kecil / kemasan besar di keranjang (gabung kalau barang & unit yang sama sudah ada)
+function gantiUnitCart(idx,unit){
+  const l=cart[idx],o=cart.find((x,i)=>i!==idx&&x.itemId===l.itemId&&x.unit===unit);
+  if(o){o.qty+=l.qty;cart.splice(idx,1)}else l.unit=unit;renderKasir();
+}
 function renderKasir(){
   const gud=kMode!=='out';
   $('kTitle').textContent=gud?'Barang Masuk':'Kasir Scan';
@@ -849,7 +854,7 @@ function renderKasir(){
     const it=items.find(i=>i.id===l.itemId); if(!it) return '';
     const h=hargaUnit(it,l.unit); total+=h*l.qty; dus+=l.unit==='dus'?l.qty:0;
     return `<div class="card"><div class="row"><div><b>${esc(it.nama)}</b><div class="muted">${l.unit==='dus'?'per '+esc(BS(it))+' (isi '+it.isi+')':'per '+esc(it.satuan)}${' • '+rp(h)}</div></div>
-      <div class="row"><input type="number" inputmode="numeric" min="1" value="${l.qty}" style="width:80px;margin:0" onchange="cart[${idx}].qty=Math.max(0,+this.value||0);renderKasir()">
+      <div class="row">${it.isi>0?`<select style="width:auto;margin:0" onchange="gantiUnitCart(${idx},this.value)"><option value="satuan"${l.unit==='satuan'?' selected':''}>${esc(it.satuan)}</option><option value="dus"${l.unit==='dus'?' selected':''}>${esc(BS(it))} (isi ${it.isi})</option></select>`:''}<input type="number" inputmode="numeric" min="1" value="${l.qty}" style="width:80px;margin:0" onchange="cart[${idx}].qty=Math.max(0,+this.value||0);renderKasir()">
       <button class="sm red" onclick="cart.splice(${idx},1);renderKasir()">✕</button></div></div></div>`;
   }).join('')||'<p class="muted" style="text-align:center">Belum ada barang. Ketik nama barang untuk mulai.</p>';
   $('ktotal').textContent=kMode==='out'?'Total jual: '+rp(total):'Total modal: '+rp(total);
@@ -992,7 +997,12 @@ function aturRokok(){
   if(!/rokok/i.test($('f_kategori').value))return;
   $('f_besar').value='slop';if($('f_satuan').value==='pcs'||$('f_satuan').value==='slop')$('f_satuan').value='bungkus';if(!$('f_isi').value)$('f_isi').value=10;gantiBesar();
 }
-function gantiBesar(){document.querySelectorAll('#dlg .nmBesar').forEach(e=>e.textContent=$('f_besar').value);hitungBeli()}
+const ISI_CEPAT={slop:[10,12],dus:[12,24,40,48],renteng:[10,12],pak:[5,10,20],karton:[12,24,48],bal:[10,20],krat:[12,24]};
+function gantiBesar(){
+  const b=$('f_besar').value;document.querySelectorAll('#dlg .nmBesar').forEach(e=>e.textContent=b);
+  $('f_isiCepat').innerHTML=(ISI_CEPAT[b]||[]).map(n=>`<button type="button" class="sm alt" style="padding:4px 10px" onclick="$('f_isi').value=${n};hitungBeli()">${n}</button>`).join('');
+  hitungBeli();
+}
 function stokTxt(i){
   const st=+i.stok||0;
   if(!(i.isi>0)||st<i.isi) return st+' '+i.satuan;

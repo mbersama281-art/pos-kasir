@@ -172,7 +172,7 @@ function audit(t, aksi, detail, oleh) { if (!t) return; t.audit.push({ t: Date.n
 const AKSI = { 'POST /items': 'Tambah barang', 'PUT /items/:id': 'Ubah barang', 'DELETE /items/:id': 'Hapus barang', 'POST /items/:id/move': 'Stok masuk/keluar', 'POST /checkout': 'Penjualan', 'POST /orders': 'Pesanan gudang dibuat', 'POST /orders/:id/done': 'Pesanan gudang datang', 'DELETE /orders/:id': 'Pesanan dihapus', 'POST /kontak': 'Tambah kontak', 'DELETE /kontak/:id': 'Hapus kontak', 'PUT /profil': 'Ubah profil', 'POST /kategori': 'Tambah kategori', 'DELETE /kategori/:id': 'Hapus kategori', 'PUT /kategori/:id': 'Ubah kategori', 'POST /sales/:id/batal': 'Transaksi dibatalkan', 'POST /pengeluaran': 'Catat pengeluaran', 'DELETE /pengeluaran/:id': 'Hapus pengeluaran', 'POST /auth/login': 'Masuk', 'POST /auth/logout': 'Keluar', 'POST /auth/setup': 'Buat akun pemilik', 'POST /auth/daftar-warung': 'Warung didaftarkan', 'POST /auth/password': 'Ganti password', 'POST /users': 'Tambah pengguna', 'DELETE /users/:id': 'Hapus pengguna', 'POST /users/:id/reset': 'Reset password pengguna', 'POST /webhook/qris': 'Pembayaran QRIS masuk', 'POST /integrasi/token': 'Buat token notifikasi baru', 'POST /qris/simulasi': 'Tes notifikasi QRIS', 'POST /auth/daftar': 'Daftar akun baru', 'POST /pendaftaran': 'Ubah kode pendaftaran', 'PUT /users/:id/role': 'Ubah peran pengguna' };
 // Catat otomatis semua perubahan yang berhasil. Kunci dihitung di sini: req.path masih tanpa awalan /api.
 app.use('/api', (req, res, next) => {
-  if (req.method === 'GET') return next();
+  if (req.method === 'GET' || req.path === '/scan') return next(); // baca foto tidak mengubah data, jadi tidak dicatat
   const key = req.method + ' ' + req.path.replace(/\/(?=[a-z0-9]*\d)[a-z0-9]{8,}/g, '/:id'), j = res.json.bind(res);
   res.json = b => {
     if ((res.statusCode || 200) < 400 && !res.locals.sudahDicatat) {
@@ -435,7 +435,7 @@ app.post('/api/checkout',(req,res)=>{
     }
     const subtotal=total; total=total-diskon;
     const no=T().sales.reduce((m,x)=>Math.max(m,x.no||0),0)+1;
-    const sale={id:saleId,no,t:waktu,...(kunci?{kunci}:{}),...(offline?{offline:true}:{}),...(pel?{pelangganId:pel.id,pelanggan:pel.nama}:{}),...(diskon?{subtotal,diskon}:{}),bayar,total,diterima:+req.body.diterima||0,kasir:req.user?req.user.nama:'',lines:sl};
+    const sale={id:saleId,no,t:waktu,...(offline?{masuk:Date.now()}:{}),...(kunci?{kunci}:{}),...(offline?{offline:true}:{}),...(pel?{pelangganId:pel.id,pelanggan:pel.nama}:{}),...(diskon?{subtotal,diskon}:{}),bayar,total,diterima:+req.body.diterima||0,kasir:req.user?req.user.nama:'',lines:sl};
     // QRIS: cocokkan otomatis dengan pembayaran masuk (nominal sama, 30 menit terakhir, bukan simulasi)
     if(bayar==='qris'){const q=T().qris.find(x=>!x.matched&&!x.simulasi&&x.nominal===total&&Date.now()-x.t<30*60e3);if(q){q.matched=true;q.saleId=sale.id;sale.qrisId=q.id;}}
     T().sales.push(sale);
@@ -504,7 +504,7 @@ app.get('/api/report', (req, res) => {
     hariIni: sum(out.filter(t => t.t >= start)),
     mingguIni: sum(out.filter(t => t.t >= week)),
     terlaris: Object.entries(top).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([nama, qty]) => ({ nama, qty })),
-    nilaiStok: T().items.reduce((a, i) => a + i.beli * i.stok, 0)
+    nilaiStok: T().items.reduce((a, i) => a + (+i.beli || 0) * Math.max(0, +i.stok || 0), 0)
   });
 });
 
@@ -833,7 +833,8 @@ function hitungLaci() {
   const t = T(), akhir = t.tutupKasir[t.tutupKasir.length - 1];
   const OFF = (+process.env.TZ_OFFSET_HOURS || 7) * 36e5, awalHari = Math.floor((Date.now() + OFF) / 864e5) * 864e5 - OFF;
   const sejak = akhir ? akhir.t : awalHari, modalAwal = akhir ? (akhir.modalBesok || 0) : 0;
-  const sl = t.sales.filter(x => x.t > sejak && !x.batal), sum = (a, f) => a.reduce((n, x) => n + f(x), 0);
+  // Penjualan offline yang baru terkirim dihitung saat masuk ke server (bukan jam jualnya), supaya tidak terlewat dari hitungan laci
+  const sl = t.sales.filter(x => (x.masuk || x.t) > sejak && !x.batal), sum = (a, f) => a.reduce((n, x) => n + f(x), 0);
   const tunai = sum(sl.filter(x => x.bayar === 'tunai'), x => x.total), qris = sum(sl.filter(x => x.bayar === 'qris'), x => x.total), kasbon = sum(sl.filter(x => x.bayar === 'kasbon'), x => x.total);
   const pelunasan = sum(t.kasbon.filter(k => k.jenis === 'bayar' && !k.batal && (k.via || 'tunai') === 'tunai' && k.t > sejak), k => k.jumlah);
   const pengeluaran = sum(t.expenses.filter(e => e.t > sejak), e => e.jumlah);
@@ -920,7 +921,8 @@ app.post('/api/pulihkan', (req, res) => {
     const sekarang = {}; for (const k of KUNCI_PULIH()) sekarang[k] = t[k];
     fs.writeFileSync(path.join(CADANGAN_DIR, 'sebelum-pulih-' + req.user.tokoId + '-' + Date.now() + '.json'), JSON.stringify(sekarang));
   } catch (e) { return res.status(500).json({ error: 'Gagal menyimpan data sekarang sebelum dipulihkan: ' + e.message }); }
-  for (const k of KUNCI_PULIH()) if (k in src) t[k] = src[k];
+  // Data yang tidak ada di file cadangan lama (mis. kasbon sebelum fiturnya ada) dikosongkan, supaya tidak tercampur dengan data sekarang
+  for (const k of KUNCI_PULIH()) { if (k in src) t[k] = src[k]; else if (k !== 'profil') t[k] = []; }
   rapikanToko(t);
   audit(t, 'Data dipulihkan', 'Dari ' + asal + ' · ' + t.items.length + ' barang, ' + t.sales.length + ' penjualan', req.user.nama); res.locals.sudahDicatat = true;
   save(); res.json({ ok: true, barang: t.items.length, penjualan: t.sales.length });

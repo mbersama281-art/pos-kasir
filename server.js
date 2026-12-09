@@ -4,7 +4,9 @@ const path = require('path');
 const crypto = require('crypto');
 
 const app = express();
-app.use(express.json({ limit: '8mb' }));
+// Pulihkan cadangan bisa berukuran besar; permintaan lain cukup 8 MB
+const jsonBesar = express.json({ limit: '60mb' }), jsonBiasa = express.json({ limit: '8mb' });
+app.use((req, res, next) => (req.path === '/api/pulihkan' ? jsonBesar : jsonBiasa)(req, res, next));
 
 // Volume Railway otomatis dipakai kalau DATA_DIR tidak diisi
 const VOL = process.env.RAILWAY_VOLUME_MOUNT_PATH || '';
@@ -70,7 +72,27 @@ function save() {
   try { fs.writeSync(fd, JSON.stringify(root)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
   if (fs.existsSync(DB_FILE)) fs.copyFileSync(DB_FILE, BAK_FILE);
   fs.renameSync(tmp, DB_FILE);
+  cadanganHarian();
 }
+// Cadangan otomatis harian: salinan db.json per hari (WIB) di folder cadangan/, disimpan 14 hari terakhir.
+const CADANGAN_DIR = path.join(DATA_DIR, 'cadangan'), SIMPAN_HARI = 14;
+const tglWib = (t = Date.now()) => new Date(t + (+process.env.TZ_OFFSET_HOURS || 7) * 36e5).toISOString().slice(0, 10);
+let cadanganTerakhir = '';
+function cadanganHarian() {
+  try {
+    const tgl = tglWib(); if (cadanganTerakhir === tgl || !fs.existsSync(DB_FILE)) return;
+    fs.mkdirSync(CADANGAN_DIR, { recursive: true });
+    const f = path.join(CADANGAN_DIR, 'db-' + tgl + '.json');
+    if (!fs.existsSync(f)) fs.copyFileSync(DB_FILE, f);
+    cadanganTerakhir = tgl;
+    daftarCadangan().slice(SIMPAN_HARI).forEach(t => fs.unlinkSync(path.join(CADANGAN_DIR, 'db-' + t + '.json')));
+  } catch (e) { console.error('Cadangan harian gagal: ' + e.message); }
+}
+// Tanggal cadangan yang ada, terbaru dulu
+function daftarCadangan() {
+  try { return fs.readdirSync(CADANGAN_DIR).map(f => (f.match(/^db-(\d{4}-\d{2}-\d{2})\.json$/) || [])[1]).filter(Boolean).sort().reverse(); } catch (e) { return []; }
+}
+cadanganHarian();
 // Stok cukup satu: stok gudang (versi lama) digabung ke stok. Semua dalam satuan kecil, jadi tinggal dijumlah.
 let digabung = 0;
 for (const t of Object.values(root.toko)) for (const i of t.items) { if (+i.gudang > 0) { i.stok = (+i.stok || 0) + (+i.gudang); digabung++; } delete i.gudang; }
@@ -142,11 +164,11 @@ function izin(u, req) {
   if (u.role === 'pemilik') return true;
   const k = req.method + ' ' + req.path.replace(/\/(?=[a-z0-9]*\d)[a-z0-9]{8,}/g, '/:id');
   if (k.startsWith('POST /auth/') || k === 'GET /auth/me') return true;
-  if (u.role === 'admin') return !k.includes(' /users') && !k.includes(' /pendaftaran') && k !== 'GET /backup';
+  if (u.role === 'admin') return !k.includes(' /users') && !k.includes(' /pendaftaran') && k !== 'GET /backup' && !k.includes(' /pulihkan') && !k.includes(' /cadangan');
   return ['GET /items', 'GET /kategori', 'GET /sales', 'GET /profil', 'GET /qris', 'POST /scan'].includes(k) || (k === 'POST /checkout' && !(req.body && req.body.type === 'in'));
 }
 // Catatan aktivitas per warung
-function audit(t, aksi, detail, oleh) { if (!t) return; t.audit.push({ t: Date.now(), aksi, detail: String(detail || '').slice(0, 200), oleh: String(oleh || '').slice(0, 40) }); if (t.audit.length > 2000) t.audit.splice(0, t.audit.length - 2000); }
+function audit(t, aksi, detail, oleh) { if (!t) return; t.audit.push({ t: Date.now(), aksi, detail: String(detail || '').slice(0, 200), oleh: String(oleh || '').slice(0, 40) }); if (t.audit.length > 10000) t.audit.splice(0, t.audit.length - 10000); }
 const AKSI = { 'POST /items': 'Tambah barang', 'PUT /items/:id': 'Ubah barang', 'DELETE /items/:id': 'Hapus barang', 'POST /items/:id/move': 'Stok masuk/keluar', 'POST /checkout': 'Penjualan', 'POST /orders': 'Pesanan gudang dibuat', 'POST /orders/:id/done': 'Pesanan gudang datang', 'DELETE /orders/:id': 'Pesanan dihapus', 'POST /kontak': 'Tambah kontak', 'DELETE /kontak/:id': 'Hapus kontak', 'PUT /profil': 'Ubah profil', 'POST /kategori': 'Tambah kategori', 'DELETE /kategori/:id': 'Hapus kategori', 'PUT /kategori/:id': 'Ubah kategori', 'POST /sales/:id/batal': 'Transaksi dibatalkan', 'POST /pengeluaran': 'Catat pengeluaran', 'DELETE /pengeluaran/:id': 'Hapus pengeluaran', 'POST /auth/login': 'Masuk', 'POST /auth/logout': 'Keluar', 'POST /auth/setup': 'Buat akun pemilik', 'POST /auth/daftar-warung': 'Warung didaftarkan', 'POST /auth/password': 'Ganti password', 'POST /users': 'Tambah pengguna', 'DELETE /users/:id': 'Hapus pengguna', 'POST /users/:id/reset': 'Reset password pengguna', 'POST /webhook/qris': 'Pembayaran QRIS masuk', 'POST /integrasi/token': 'Buat token notifikasi baru', 'POST /qris/simulasi': 'Tes notifikasi QRIS', 'POST /auth/daftar': 'Daftar akun baru', 'POST /pendaftaran': 'Ubah kode pendaftaran', 'PUT /users/:id/role': 'Ubah peran pengguna' };
 // Catat otomatis semua perubahan yang berhasil. Kunci dihitung di sini: req.path masih tanpa awalan /api.
 app.use('/api', (req, res, next) => {
@@ -259,30 +281,37 @@ app.put('/api/users/:id/role', (req, res) => {
   if (!u) return res.status(404).json({ error: 'Pengguna tidak ada' });
   if (!['pemilik', 'admin', 'kasir'].includes(role)) return res.status(400).json({ error: 'Peran tidak valid' });
   if (u.role === 'pemilik' && role !== 'pemilik' && userWarung(req).filter(x => x.role === 'pemilik').length < 2) return res.status(400).json({ error: 'Harus ada minimal satu pemilik' });
-  u.role = role; save(); res.json({ ok: true });
+  const lama = u.role; u.role = role;
+  audit(T(), 'Ubah peran pengguna', u.nama + ': ' + lama + ' → ' + role, req.user.nama); res.locals.sudahDicatat = true; save(); res.json({ ok: true });
 });
 app.get('/api/users', (req, res) => res.json(userWarung(req).map(u => ({ id: u.id, nama: u.nama, role: u.role }))));
 app.post('/api/users', (req, res) => {
   const b = req.body || {};
   if (!['pemilik', 'admin', 'kasir'].includes(b.role)) return res.status(400).json({ error: 'Peran tidak valid' });
   const c = cekNamaPw(b); if (c.error) return res.status(400).json(c);
-  const u = { ...buatUser(c.nama, b.password, b.role), tokoId: req.user.tokoId }; root.users.push(u); save(); res.json({ id: u.id, nama: u.nama, role: u.role });
+  const u = { ...buatUser(c.nama, b.password, b.role), tokoId: req.user.tokoId }; root.users.push(u);
+  audit(T(), 'Tambah pengguna', u.nama + ' (' + u.role + ')', req.user.nama); res.locals.sudahDicatat = true; save(); res.json({ id: u.id, nama: u.nama, role: u.role });
 });
 app.delete('/api/users/:id', (req, res) => {
   const u = userWarung(req).find(x => x.id === req.params.id);
   if (!u) return res.status(404).json({ error: 'Pengguna tidak ada' });
   if (u.id === req.user.id) return res.status(400).json({ error: 'Tidak bisa menghapus akun yang sedang dipakai' });
   if (u.role === 'pemilik' && userWarung(req).filter(x => x.role === 'pemilik').length < 2) return res.status(400).json({ error: 'Harus ada minimal satu pemilik' });
-  root.users = root.users.filter(x => x.id !== u.id); root.sessions = root.sessions.filter(x => x.uid !== u.id); save(); res.json({ ok: true });
+  root.users = root.users.filter(x => x.id !== u.id); root.sessions = root.sessions.filter(x => x.uid !== u.id);
+  audit(T(), 'Hapus pengguna', u.nama + ' (' + u.role + ')', req.user.nama); res.locals.sudahDicatat = true; save(); res.json({ ok: true });
 });
 app.post('/api/users/:id/reset', (req, res) => {
   const u = userWarung(req).find(x => x.id === req.params.id), pw = String((req.body || {}).password || '');
   if (!u) return res.status(404).json({ error: 'Pengguna tidak ada' });
   if (pw.length < 6) return res.status(400).json({ error: 'Password minimal 6 karakter' });
-  const n = buatUser(u.nama, pw, u.role); u.salt = n.salt; u.hash = n.hash; root.sessions = root.sessions.filter(x => x.uid !== u.id); save(); res.json({ ok: true });
+  const n = buatUser(u.nama, pw, u.role); u.salt = n.salt; u.hash = n.hash; root.sessions = root.sessions.filter(x => x.uid !== u.id);
+  audit(T(), 'Reset password pengguna', u.nama, req.user.nama); res.locals.sudahDicatat = true; save(); res.json({ ok: true });
 });
 
-app.get('/api/items', (req, res) => res.json(T().items));
+// Kasir tidak perlu (dan tidak boleh) tahu harga modal
+const tanpaModal = it => { const { beli, beliDus, ...x } = it; return x; };
+const itemsUntuk = req => req.user && req.user.role === 'kasir' ? T().items.map(tanpaModal) : T().items;
+app.get('/api/items', (req, res) => res.json(itemsUntuk(req)));
 
 const normNama = x => String(x).toLowerCase().replace(/\s+/g, ' ').trim();
 function clean(b){
@@ -321,7 +350,11 @@ app.put('/api/items/:id',(req,res)=>{
   save(); res.json(it);
 });
 app.delete('/api/items/:id',(req,res)=>{
-  T().items=T().items.filter(i=>i.id!==req.params.id); save(); res.json({ok:true});
+  const it=T().items.find(i=>i.id===req.params.id);
+  if(!it) return res.status(404).json({error:'Barang tidak ada'});
+  T().items=T().items.filter(i=>i.id!==it.id);
+  catatStok(req,res,'Hapus barang',it.nama+' · sisa stok '+it.stok+' '+it.satuan);
+  save(); res.json({ok:true});
 });
 function snap(){return {s:T().items.map(i=>[i.id,i.stok]),t:T().tx.length}}
 function restore(x){x.s.forEach(([id,st])=>{const i=T().items.find(z=>z.id===id);if(i)i.stok=st});T().tx.length=x.t}
@@ -352,6 +385,12 @@ app.post('/api/items/:id/move',(req,res)=>{
 });
 app.post('/api/checkout',(req,res)=>{
   const type=req.body.type==='in'?'in':'out';
+  // Kunci unik per transaksi dari HP: kalau terkirim dua kali (tombol diketuk 2x / sinyal putus lalu dikirim ulang), tidak dicatat dobel
+  const kunci=String(req.body.kunci||'').slice(0,60);
+  if(kunci){
+    const ada=type==='out'?T().sales.find(x=>x.kunci===kunci):(T().masukKunci||[]).includes(kunci);
+    if(ada){res.locals.sudahDicatat=true;return res.json({ok:true,duplikat:true,total:ada.total||0,bayar:ada.bayar,terdeteksi:!!ada.qrisId,sale:type==='out'?ada:null});}
+  }
   const lines=(req.body.lines||[]).map(l=>({itemId:l.itemId,unit:l.unit==='dus'?'dus':'satuan',qty:+l.qty})).filter(l=>l.qty>0);
   if(!lines.length) return res.status(400).json({error:'Daftar kosong'});
   for(const l of lines){
@@ -366,12 +405,13 @@ app.post('/api/checkout',(req,res)=>{
   if(type==='out'){
     const sl=lines.map(l=>{const it=T().items.find(i=>i.id===l.itemId);const harga=l.unit==='dus'?(it.jualDus||it.jual*it.isi):it.jual;total+=harga*l.qty;return{itemId:it.id,nama:it.nama,unit:l.unit,satuan:it.satuan,besar:it.besar||'dus',qty:l.qty,base:l.unit==='dus'?l.qty*it.isi:l.qty,harga}});
     const no=T().sales.reduce((m,x)=>Math.max(m,x.no||0),0)+1;
-    const sale={id:saleId,no,t:Date.now(),bayar,total,diterima:+req.body.diterima||0,kasir:req.user?req.user.nama:'',lines:sl};
+    const sale={id:saleId,no,t:Date.now(),...(kunci?{kunci}:{}),bayar,total,diterima:+req.body.diterima||0,kasir:req.user?req.user.nama:'',lines:sl};
     // QRIS: cocokkan otomatis dengan pembayaran masuk (nominal sama, 30 menit terakhir, bukan simulasi)
     if(bayar==='qris'){const q=T().qris.find(x=>!x.matched&&!x.simulasi&&x.nominal===total&&Date.now()-x.t<30*60e3);if(q){q.matched=true;q.saleId=sale.id;sale.qrisId=q.id;}}
     T().sales.push(sale);
   }
   const sale=type==='out'?T().sales[T().sales.length-1]:null;
+  if(type==='in'&&kunci){T().masukKunci=(T().masukKunci||[]).concat(kunci).slice(-200);}
   catatStok(req,res,type==='in'?'Barang masuk':'Penjualan',(sale?'Struk #'+sale.no+' · Rp '+total+' · '+(bayar==='qris'?'QRIS':'Tunai')+' · ':'')+rincian(lines));
   save(); res.json({ok:true,total,bayar,terdeteksi:!!(sale&&sale.qrisId),sale});
 });
@@ -469,7 +509,7 @@ app.post('/api/scan', async (req, res) => {
       const n = i.nama.toLowerCase();
       return n === nama || n.includes(nama) || nama.includes(n);
     });
-    res.json({ ...out, match: match || null });
+    res.json({ ...out, match: match ? (req.user.role === 'kasir' ? tanpaModal(match) : match) : null });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -512,7 +552,10 @@ app.post('/api/orders/:id/done', (req, res) => {
 });
 
 app.delete('/api/orders/:id', (req, res) => {
-  T().orders = T().orders.filter(x => x.id !== req.params.id);
+  const o = T().orders.find(x => x.id === req.params.id);
+  if (!o) return res.status(404).json({ error: 'Pesanan tidak ada' });
+  T().orders = T().orders.filter(x => x.id !== o.id);
+  audit(T(), 'Pesanan dihapus', o.nama + ' (' + (o.status === 'selesai' ? 'sudah datang' : 'belum datang') + ') · ' + o.lines.map(l => l.qty + ' ' + l.nama).join(', '), req.user ? req.user.nama : ''); res.locals.sudahDicatat = true;
   save(); res.json({ ok: true });
 });
 
@@ -531,7 +574,11 @@ app.post('/api/kontak', (req, res) => {
   T().kontak.push(k); save(); res.json(k);
 });
 app.delete('/api/kontak/:id', (req, res) => {
-  T().kontak = T().kontak.filter(k => k.id !== req.params.id); save(); res.json({ ok: true });
+  const k = T().kontak.find(x => x.id === req.params.id);
+  if (!k) return res.status(404).json({ error: 'Kontak tidak ada' });
+  T().kontak = T().kontak.filter(x => x.id !== k.id);
+  audit(T(), 'Hapus kontak', k.nama + ' (' + k.jenis + ')', req.user ? req.user.nama : ''); res.locals.sudahDicatat = true;
+  save(); res.json({ ok: true });
 });
 
 app.get('/api/profil', (req, res) => res.json(T().profil));
@@ -547,7 +594,7 @@ app.put('/api/profil', (req, res) => {
 const OFFH = (+process.env.TZ_OFFSET_HOURS || 7) * 36e5;
 const lim = req => Math.min(+(req.query && req.query.n) || 50, 500);
 app.get('/api/sales', (req, res) => res.json(T().sales.slice(-lim(req)).reverse()));
-app.get('/api/audit', (req, res) => res.json(T().audit.slice(-lim(req)).reverse()));
+app.get('/api/audit', (req, res) => res.json(T().audit.slice(-Math.min(+(req.query && req.query.n) || 100, 10000)).reverse()));
 app.get('/api/kategori', (req, res) => res.json(T().kategori));
 app.post('/api/kategori', (req, res) => {
   const n = String((req.body || {}).nama || '').trim().slice(0, 50);
@@ -589,7 +636,13 @@ app.post('/api/pengeluaran', (req, res) => {
   const e = { id: uid(), t: Date.now(), keterangan: ket, jumlah, kategori: String(b.kategori || '').trim().slice(0, 40) };
   T().expenses.push(e); save(); res.json(e);
 });
-app.delete('/api/pengeluaran/:id', (req, res) => { T().expenses = T().expenses.filter(x => x.id !== req.params.id); save(); res.json({ ok: true }); });
+app.delete('/api/pengeluaran/:id', (req, res) => {
+  const e = T().expenses.find(x => x.id === req.params.id);
+  if (!e) return res.status(404).json({ error: 'Pengeluaran tidak ada' });
+  T().expenses = T().expenses.filter(x => x.id !== e.id);
+  audit(T(), 'Hapus pengeluaran', e.keterangan + ' · Rp ' + e.jumlah + ' · tgl ' + tglWib(e.t), req.user ? req.user.nama : ''); res.locals.sudahDicatat = true;
+  save(); res.json({ ok: true });
+});
 // Arus kas bulan ini (WIB): pemasukan dari penjualan, pengeluaran toko, dan pembelian ke gudang
 app.get('/api/kas', (req, res) => {
   const d = new Date(Date.now() + OFFH), mulai = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) - OFFH;
@@ -654,6 +707,35 @@ app.post('/api/webhook/qris', (req, res) => {
   });
 });
 
+// ---- Pulihkan data warung: dari cadangan otomatis harian di server, atau dari file cadangan yang pernah diunduh ----
+const KUNCI_PULIH = () => TENANT.filter(k => !['integrasi', 'pendaftaran'].includes(k));
+app.get('/api/cadangan', (req, res) => res.json({ tanggal: daftarCadangan() }));
+app.post('/api/pulihkan', (req, res) => {
+  const b = req.body || {};
+  let src, asal;
+  if (b.tanggal) {
+    const tgl = String(b.tanggal);
+    if (!daftarCadangan().includes(tgl)) return res.status(404).json({ error: 'Cadangan tanggal itu tidak ada' });
+    try { src = (bacaDb(path.join(CADANGAN_DIR, 'db-' + tgl + '.json')).toko || {})[req.user.tokoId]; } catch (e) { return res.status(500).json({ error: 'File cadangan rusak: ' + e.message }); }
+    if (!src) return res.status(404).json({ error: 'Warung ini belum ada di cadangan tanggal itu' });
+    asal = 'cadangan otomatis ' + tgl;
+  } else {
+    src = b.data; asal = 'file cadangan';
+    if (!src || typeof src !== 'object' || !Array.isArray(src.items)) return res.status(400).json({ error: 'File ini bukan file cadangan Dagangku Laris (tidak ada daftar barang)' });
+  }
+  for (const k of KUNCI_PULIH()) if (k in src && k !== 'profil' && !Array.isArray(src[k])) return res.status(400).json({ error: 'File cadangan tidak lengkap/rusak (' + k + ')' });
+  const t = T();
+  // Simpan dulu data sekarang, supaya pemulihan bisa dibatalkan kalau salah pilih
+  try {
+    fs.mkdirSync(CADANGAN_DIR, { recursive: true });
+    const sekarang = {}; for (const k of KUNCI_PULIH()) sekarang[k] = t[k];
+    fs.writeFileSync(path.join(CADANGAN_DIR, 'sebelum-pulih-' + req.user.tokoId + '-' + Date.now() + '.json'), JSON.stringify(sekarang));
+  } catch (e) { return res.status(500).json({ error: 'Gagal menyimpan data sekarang sebelum dipulihkan: ' + e.message }); }
+  for (const k of KUNCI_PULIH()) if (k in src) t[k] = src[k];
+  rapikanToko(t);
+  audit(t, 'Data dipulihkan', 'Dari ' + asal + ' · ' + t.items.length + ' barang, ' + t.sales.length + ' penjualan', req.user.nama); res.locals.sudahDicatat = true;
+  save(); res.json({ ok: true, barang: t.items.length, penjualan: t.sales.length });
+});
 app.get('/api/backup', (req, res) => {
   res.setHeader('Content-Disposition', 'attachment; filename="warung-stok-cadangan.json"');
   // hanya data warung ini; sandi dan sesi tidak ikut dicadangkan

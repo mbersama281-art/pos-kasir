@@ -59,6 +59,7 @@ body{padding-bottom:24px}
 #loginBox{position:fixed;inset:0;z-index:90;background:radial-gradient(circle at 50% 30%,#fff,#e2f4e8 75%);display:grid;place-items:center;padding:16px;overflow:auto}
 #loginBox.hide{display:none}
 body.kasir .adm{display:none}
+body:not(.pemilik) .pml{display:none}
 .dlgmsg{position:sticky;top:0;z-index:5;background:#fee2e2;color:#991b1b;border:1px solid #f5b5b5;border-radius:10px;padding:9px 11px;margin:8px 0;font-size:14px}
 .nb{position:absolute;top:3px;right:50%;margin-right:-24px;background:#dc2626;color:#fff;border-radius:99px;font-size:10px;min-width:16px;height:16px;line-height:16px;text-align:center;padding:0 3px}
 .chart{display:flex;align-items:flex-end;gap:3px;padding:6px 0 2px}
@@ -192,7 +193,12 @@ dialog::backdrop{background:#0008}
       <label>Token rahasia (kirim di header x-webhook-token)<input id="wh_token" type="password" readonly></label>
       <div class="row" style="gap:8px;margin-top:10px;justify-content:flex-start;flex-wrap:wrap"><button class="sm alt" onclick="salinToken()">Salin token</button><button class="sm alt" onclick="tokenBaru()">Buat token baru</button><button class="sm" onclick="tesNotif()">Tes notifikasi</button></div>
       <p class="muted">Data yang diterima: {"nominal":10000,"pengirim":"Budi","ref":"ABC123"}</p></div>
-    <div class="card adm"><b>Cadangan data</b><p class="muted">Unduh semua data stok ke sebuah file.</p><button class="alt" onclick="backup()">Unduh Cadangan</button></div>
+    <div class="card adm"><b>Cadangan data</b><p class="muted">Server otomatis menyimpan cadangan setiap hari (14 hari terakhir). Tetap unduh cadangan ke HP/komputer seminggu sekali, supaya data aman walaupun server rusak.</p><button class="alt" onclick="backup()">Unduh Cadangan</button>
+      <div class="pml" style="margin-top:16px;border-top:1px solid var(--line);padding-top:12px"><b>Pulihkan data</b>
+        <p class="muted">Mengembalikan data barang, penjualan, keuangan, dll. ke keadaan di cadangan. Data sekarang disimpan dulu di server sebelum ditimpa. Akun &amp; password tidak berubah.</p>
+        <label>Cadangan otomatis di server<select id="pulihTgl"></select></label>
+        <div class="row" style="gap:8px;margin-top:10px;justify-content:flex-start;flex-wrap:wrap"><button class="sm red" onclick="pulihkanTgl()">Pulihkan tanggal ini</button>
+        <label class="btn sm alt" style="display:inline-block;margin:0;padding:7px 12px;font-size:14px;background:#e4eaf7;color:var(--ink);cursor:pointer">Pulihkan dari file…<input type="file" accept=".json,application/json" class="hide" onchange="pulihkanFile(this)"></label></div></div></div>
     <div class="card instCard hide"><b>📲 Aplikasi Dagangku Laris</b>
       <p class="muted">Install supaya aplikasi <b>Dagangku Laris</b> muncul sebagai ikon di layar HP atau komputer dan terbuka layar penuh seperti aplikasi biasa. Data tetap tersimpan di server, jadi tetap perlu internet.</p>
       <button onclick="installApp()">Install aplikasi</button></div>
@@ -240,14 +246,14 @@ dialog::backdrop{background:#0008}
     <div class="row" style="gap:8px;margin-top:8px"><button id="bTunai" style="flex:1" onclick="setBayar('tunai')">💵 Tunai</button><button id="bQris" style="flex:1" onclick="setBayar('qris')">📱 QRIS</button></div>
     <div id="qrisBox" class="hide" style="text-align:center;margin-top:10px"><div id="qrisImg"></div><div id="qrisInfo" style="margin-top:6px"></div></div>
     <div id="tunaiBox"><label>Uang diterima (opsional)<input id="kTerima" type="number" inputmode="numeric" oninput="renderKasir()"></label><div class="muted" id="kKembali" style="margin-top:6px"></div></div></div>
-  <div class="card"><div class="row"><b id="ktotal"></b><button onclick="selesaiKasir()">✔ Selesai</button></div></div>
+  <div class="card"><div class="row"><b id="ktotal"></b><button id="btnSelesai" onclick="selesaiKasir()">✔ Selesai</button></div></div>
   </section>
 
   <section id="tab-stok" class="hide"><h2 class="ptitle">Produk &amp; Stok</h2>
     <div style="display:flex;gap:6px"><input id="cari" placeholder="🔍 Cari nama barang atau scan barcode..." oninput="renderStok()" onkeyup="if(event.key==='Enter')enterCariStok()" style="flex:1;min-width:0"><button class="sm alt" style="margin:0" onclick="scanCariStok()" title="Scan barcode pakai kamera">📷</button></div>
     <video id="cariVideo" class="hide" playsinline muted style="width:100%;max-height:40vh;object-fit:cover;border-radius:10px;margin-top:8px"></video>
     <div class="row" style="margin:10px 0"><span class="muted" id="ringkas"></span>
-      <span><button class="sm alt" onclick="tab('gudang')">📷 Barang Masuk</button> <button class="sm alt" onclick="tab('kategori')">🗂️ Kategori</button> <button class="sm" onclick="openForm()">+ Barang</button></span></div>
+      <span><button class="sm alt" onclick="tab('gudang')">Barang Masuk</button> <button class="sm alt" onclick="tab('kategori')">🗂️ Kategori</button> <button class="sm" onclick="openForm()">+ Barang</button></span></div>
     <div id="list"></div>
   </section>
 
@@ -443,7 +449,7 @@ function tab(k){
   if(sec==='aktivitas') loadAktivitas();
   if(sec==='pengguna') loadPengguna();
   if(sec==='kontak'){kJenis=k==='supplier'?'supplier':'pelanggan';loadKontak()}
-  if(sec==='pengaturan'){renderProfil();$('meInfo').textContent=ME?ME.nama+' · '+ME.role:'';if(ME&&ME.role!=='kasir')loadIntegrasi()}
+  if(sec==='pengaturan'){renderProfil();$('meInfo').textContent=ME?ME.nama+' · '+ME.role:'';if(ME&&ME.role!=='kasir')loadIntegrasi();if(ME&&ME.role==='pemilik')loadCadangan()}
   window.scrollTo(0,0);
 }
 function renderSheet(){
@@ -577,8 +583,10 @@ async function loadKeuangan(){
 }
 async function simpanExp(){try{await api('/api/pengeluaran','POST',{keterangan:$('e_ket').value,jumlah:$('e_jml').value,kategori:$('e_kat').value});$('dlgExp').close();['e_ket','e_jml','e_kat'].forEach(i=>$(i).value='');toast('Tersimpan ✅');loadKeuangan()}catch(e){toast(e.message)}}
 async function hapusExp(id){if(!await konfirmasi('Hapus pengeluaran ini?'))return;try{await api('/api/pengeluaran/'+id,'DELETE');loadKeuangan()}catch(e){toast(e.message)}}
-async function loadAktivitas(){
-  try{const a=await api('/api/audit?n=100');$('audList').innerHTML=a.map(x=>`<div class="row" style="padding:10px 0;border-top:1px solid var(--line)"><div><b>${esc(x.aksi)}</b><div class="muted">${esc(x.detail||'')}${x.oleh?' · oleh '+esc(x.oleh):''}</div></div><span class="muted">${jam(x.t)}</span></div>`).join('')||'<p class="muted">Belum ada aktivitas.</p>'}catch(e){toast(e.message)}
+let audN=100;
+async function loadAktivitas(lagi){
+  audN=lagi?audN+300:100;
+  try{const a=await api('/api/audit?n='+audN);$('audList').innerHTML=a.map(x=>`<div class="row" style="padding:10px 0;border-top:1px solid var(--line)"><div><b>${esc(x.aksi)}</b><div class="muted">${esc(x.detail||'')}${x.oleh?' · oleh '+esc(x.oleh):''}</div></div><span class="muted">${jam(x.t)}</span></div>`).join('')+(a.length>=audN?'<button class="alt" style="width:100%;margin-top:10px" onclick="loadAktivitas(1)">Tampilkan lebih lama</button>':'')||'<p class="muted">Belum ada aktivitas.</p>'}catch(e){toast(e.message)}
 }
 async function loadKontak(){
   $('kontakTitle').textContent=kJenis==='supplier'?'Supplier':'Pelanggan';
@@ -600,7 +608,7 @@ function canSec(sec){
 }
 function bolehHal(p){return canSec(p.soon?'soon':p.s)&&!(ME&&ME.role==='kasir'&&p.k==='gudang')}
 function applyRole(){
-  document.body.classList.toggle('kasir',!!ME&&ME.role==='kasir');
+  document.body.classList.toggle('kasir',!!ME&&ME.role==='kasir');document.body.classList.toggle('pemilik',!!ME&&ME.role==='pemilik');
   document.querySelectorAll('.hnav button[data-t]').forEach(b=>b.style.display=canSec(b.dataset.t)?'':'none');
   applyNama();
 }
@@ -696,7 +704,7 @@ function namaWarung(){return getProfil().warung||localStorage.namaWarung||'Maju 
 function applyNama(){
   const P=getProfil();
   document.querySelectorAll('.nmw').forEach(e=>e.textContent=namaWarung());
-  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v34';
+  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v35';
   document.title=namaWarung();
 }
 function renderProfil(){
@@ -749,6 +757,19 @@ async function backup(){
     localStorage.lastBackup=Date.now();toast('Cadangan terunduh ✅');loadBeranda();
   }catch(e){toast(e.message)}
 }
+async function loadCadangan(){
+  try{const r=await api('/api/cadangan');$('pulihTgl').innerHTML=r.tanggal.map(t=>`<option value="${t}">${new Date(t+'T00:00:00Z').toLocaleDateString('id-ID',{weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'UTC'})} (awal hari)</option>`).join('')||'<option value="">Belum ada cadangan otomatis</option>'}catch(e){}
+}
+async function pulihkan(body,ket){
+  if(!await konfirmasi('Data warung sekarang akan diganti dengan '+ket+'. Penjualan & perubahan setelah cadangan itu dibuat akan hilang dari daftar (tapi masih disimpan di server). Lanjut?',{judul:'Pulihkan data?',ok:'Ya, pulihkan',bahaya:true}))return;
+  try{const r=await api('/api/pulihkan','POST',body);toast('Data dipulihkan ✅ '+r.barang+' barang, '+r.penjualan+' penjualan');load()}catch(e){toast(e.message)}
+}
+function pulihkanTgl(){const t=$('pulihTgl').value;if(!t){toast('Belum ada cadangan otomatis');return}pulihkan({tanggal:t},'cadangan tanggal '+t)}
+async function pulihkanFile(inp){
+  const f=inp.files[0];inp.value='';if(!f)return;
+  let data;try{data=JSON.parse(await f.text())}catch(e){toast('File tidak bisa dibaca. Pilih file cadangan .json dari tombol Unduh Cadangan.');return}
+  pulihkan({data},'isi file "'+f.name+'"');
+}
 async function loadBeranda(){
   try{
     const [r,it,od,tx]=await Promise.all([api('/api/report'),api('/api/items'),api('/api/orders'),api('/api/tx?n=8').catch(()=>[])]);
@@ -788,7 +809,7 @@ async function loadKasir(){
   setTimeout(()=>$('kcode').focus(),150);
 }
 let bayar='tunai';
-function setMode(m){if(m!==kMode)cart=[];kMode=m;renderKasir()}
+function setMode(m){if(m!==kMode){cart=[];cartKunci=''}kMode=m;renderKasir()}
 // <cocok>
 const norm=s=>String(s).toLowerCase().replace(/[^a-z0-9 ]+/g,' ').replace(/\s+/g,' ').trim();
 function lev(a,b){const d=[];for(let i=0;i<=a.length;i++)d[i]=[i];for(let j=1;j<=b.length;j++)d[0][j]=j;for(let i=1;i<=a.length;i++)for(let j=1;j<=b.length;j++)d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1));return d[a.length][b.length]}
@@ -865,7 +886,7 @@ async function simpanAssign(){
     items=await api('/api/items'); dlgAssign.close(); addCart(it.id,u,1);
   }catch(e){toast(e.message)}
 }
-function addCart(id,unit,q){
+function addCart(id,unit,q){cartKunci='';
   const l=cart.find(x=>x.itemId===id&&x.unit===unit);
   if(l) l.qty+=q; else cart.push({itemId:id,unit,qty:q});
   if(navigator.vibrate) navigator.vibrate(40);
@@ -899,12 +920,18 @@ function renderKasir(){
   const t=+$('kTerima').value||0;
   $('kKembali').textContent=kMode==='out'&&bayar==='tunai'&&t?(t>=total?'Kembalian: '+rp(t-total):'Uang kurang '+rp(total-t)):'';
 }
+// Satu kunci per keranjang: kalau terkirim ulang (diketuk 2x / sinyal putus), server tidak mencatat dobel
+let cartKunci='',cartSig='',sedangKirim=false;
+const kunciBaru=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,10);
 async function selesaiKasir(){
+  if(sedangKirim)return;
   const lines=cart.filter(l=>l.qty>0);
   if(!lines.length){toast('Daftar masih kosong');return}
+  sedangKirim=true;const btn=$('btnSelesai');btn.disabled=true;btn.textContent='⏳ Menyimpan…';
   try{
     {
-      const body={type:kMode,lines};
+      const sig=kMode+JSON.stringify(lines);if(!cartKunci||sig!==cartSig){cartKunci=kunciBaru();cartSig=sig}
+      const body={type:kMode,lines,kunci:cartKunci};
       if(kMode==='out'){
         body.bayar=bayar;body.diterima=+$('kTerima').value||0;
         const tot=lines.reduce((a,l)=>{const it=items.find(i=>i.id===l.itemId);return a+(it?hargaUnit(it,l.unit)*l.qty:0)},0);
@@ -918,8 +945,9 @@ async function selesaiKasir(){
       toast(kMode==='out'?'Penjualan tercatat ('+(bayar==='qris'?'QRIS':'Tunai')+') ✅'+(rc.terdeteksi?' · pembayaran terdeteksi otomatis':''):'Barang masuk tercatat ✅');
       if(kMode==='out'&&rc.sale) tampilStruk(rc.sale,(rc.terdeteksi?'Pembayaran terdeteksi ✅ ':'Penjualan tercatat ✅ ')+noStruk(rc.sale));
     }
-    cart=[];$('kTerima').value='';loadKasir();
+    cart=[];cartKunci='';$('kTerima').value='';loadKasir();
   }catch(e){toast(e.message);renderKasir()}
+  finally{sedangKirim=false;btn.disabled=false;btn.textContent='✔ Selesai'}
 }
 async function toggleCam(){
   if(cam){stopCam();return}

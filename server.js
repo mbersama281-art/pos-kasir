@@ -137,6 +137,7 @@ function isiKategoriStandar(t) {
 if (Object.values(root.toko).map(isiKategoriStandar).some(Boolean)) { save(); console.log('Kategori umum warung ditambahkan'); }
 // Kemasan besar per barang (dus/slop/...). Rokok lama yang belum punya isian jadi slop.
 for (const t of Object.values(root.toko)) for (const i of t.items) if (!i.besar) i.besar = /rokok/i.test(i.kategori || '') ? 'slop' : 'dus';
+const daftarObj = v => Array.isArray(v) ? v.filter(x => x && typeof x === 'object' && !Array.isArray(x)) : []; // isi body yang harus berupa daftar
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
 // ---- Login nama + password, dengan peran: pemilik / admin / kasir ----
@@ -404,7 +405,7 @@ app.post('/api/checkout',(req,res)=>{
     const ada=type==='out'?T().sales.find(x=>x.kunci===kunci):(T().masukKunci||[]).includes(kunci);
     if(ada){res.locals.sudahDicatat=true;return res.json({ok:true,duplikat:true,total:ada.total||0,bayar:ada.bayar,terdeteksi:!!ada.qrisId,sale:type==='out'?ada:null});}
   }
-  const lines=(req.body.lines||[]).map(l=>({itemId:l.itemId,unit:l.unit==='dus'?'dus':'satuan',qty:+l.qty})).filter(l=>l.qty>0);
+  const lines=daftarObj(req.body.lines).map(l=>({itemId:l.itemId,unit:l.unit==='dus'?'dus':'satuan',qty:+l.qty})).filter(l=>l.qty>0);
   if(!lines.length) return res.status(400).json({error:'Daftar kosong'});
   for(const l of lines){
     const it=T().items.find(i=>i.id===l.itemId);
@@ -632,7 +633,7 @@ app.get('/api/orders', (req, res) => res.json(T().orders.slice().reverse()));
 app.post('/api/orders', (req, res) => {
   const b = req.body;
   if (!b.nama) return res.status(400).json({ error: 'Nama gudang / supplier wajib diisi' });
-  const lines = (b.lines || []).map(l => {
+  const lines = daftarObj(b.lines).map(l => {
     const it = T().items.find(i => i.id === l.itemId);
     if (!it || !(+l.qty > 0)) return null;
     const unit = l.unit === 'dus' && it.isi > 0 ? 'dus' : 'satuan';
@@ -860,7 +861,7 @@ app.post('/api/tutup-kasir', (req, res) => {
 app.get('/api/opname', (req, res) => res.json(T().opname.slice(-30).reverse()));
 app.post('/api/opname', (req, res) => {
   const b = req.body || {}, baris = [];
-  for (const l of (Array.isArray(b.lines) ? b.lines : [])) {
+  for (const l of daftarObj(b.lines)) {
     const it = T().items.find(i => i.id === l.itemId), fisik = +l.fisik;
     if (!it || String(l.fisik ?? '') === '' || !(fisik >= 0)) continue;
     const selisih = Math.round((fisik - (+it.stok || 0)) * 100) / 100;
@@ -976,5 +977,12 @@ app.get('/api/backup', (req, res) => {
   res.json({ ...T(), users: userWarung(req).map(u => ({ id: u.id, nama: u.nama, role: u.role })) });
 });
 
+// Kesalahan tak terduga: jawab dengan JSON yang bisa dibaca aplikasi (bukan halaman HTML), dan server tetap jalan
+app.use((err, req, res, next) => {
+  if (err.type === 'entity.too.large') return res.status(413).json({ error: 'Data/foto terlalu besar' });
+  if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Data yang dikirim rusak' });
+  console.error(req.method + ' ' + req.path + ': ' + (err.stack || err));
+  res.status(500).json({ error: 'Terjadi kesalahan di server. Coba lagi.' });
+});
 app.use(express.static(path.join(__dirname, 'public')));
 app.listen(process.env.PORT || 3000, () => console.log('Warung Stok jalan'));

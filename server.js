@@ -99,11 +99,13 @@ for (const t of Object.values(root.toko)) {
 if (adaBaru) { save(); console.log('Data contoh dihapus: ' + contohDihapus + ' barang'); }
 // Kategori umum warung + merek (lihat kategori-standar.js). Ditambahkan ke setiap warung sekali per versi daftar;
 // kategori yang sudah ada (nama sama) hanya ditambah mereknya, dan yang sudah dihapus pemilik tidak dibuat ulang di versi yang sama.
-const KATEGORI_STANDAR = require('./kategori-standar.js'), VERSI_KATEGORI = 1;
+const KATEGORI_STANDAR = require('./kategori-standar.js'), VERSI_KATEGORI = 2;
 function isiKategoriStandar(t) {
   if ((t.kategoriStandar || 0) >= VERSI_KATEGORI) return false;
   for (const ks of KATEGORI_STANDAR) {
     let k = t.kategori.find(x => x.nama.toLowerCase() === ks.nama.toLowerCase());
+    // Kategori baru hanya dibuat pertama kali; versi berikutnya cuma menambah merek, jadi kategori yang sudah dihapus pemilik tidak muncul lagi.
+    if (!k && (t.kategoriStandar || 0) > 0) continue;
     if (!k) { k = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), nama: ks.nama }; t.kategori.push(k); }
     const ada = new Set((k.merek || []).map(m => m.toLowerCase()));
     k.merek = (k.merek || []).concat(ks.merek.filter(m => !ada.has(m.toLowerCase())));

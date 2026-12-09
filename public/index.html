@@ -4,6 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f766e">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Warungku">
 <title>Maju Bersama</title>
 <style>
 :root{--navy:#0b5d3b;--blue:#15803d;--soft:#dcf3e4;--bg:#f2f8f4;--line:#dbe8df;--ink:#0f2a1c;--muted:#5f7a69}
@@ -130,6 +135,7 @@ dialog::backdrop{background:#0008}
   <div id="lPass2" class="hide"><label>Ulangi password<input id="l_pass2" type="password" onkeydown="if(event.key==='Enter')submitLogin()"></label></div>
   <button id="lBtn" style="width:100%;margin-top:14px" onclick="submitLogin()">Masuk</button>
   <p id="lLinks" style="margin:12px 0 0;font-size:14px;line-height:1.8"><a href="#" id="lToWarung" onclick="showLogin('warung');return false">Belum punya akun? Daftarkan warung Anda</a><br><a href="#" id="lToDaftar" onclick="showLogin('daftar');return false">Karyawan? Gabung ke warung pakai kode</a></p>
+  <button type="button" class="alt instBtn hide" style="width:100%;margin-top:12px" onclick="installApp()">📲 Install aplikasi Warungku</button>
   <p style="margin:12px 0 0;font-size:14px"><a href="#" id="lToMasuk" class="hide" onclick="showLogin('login');return false">Sudah punya akun? Masuk</a></p>
   <p id="lWarn" class="hide" style="background:#fff4e5;color:#8a4b00;border-radius:10px;padding:8px 10px;font-size:13px;margin:10px 0 0">⚠️ Data belum tersimpan permanen: akun dan data akan hilang setiap kali aplikasi di-update. Pasang Volume di Railway (mount path /data).</p>
   <p id="lMsg" style="color:#b42318;font-size:14px;min-height:20px;margin:8px 0 0"></p>
@@ -187,6 +193,9 @@ dialog::backdrop{background:#0008}
       <div class="row" style="gap:8px;margin-top:10px;justify-content:flex-start;flex-wrap:wrap"><button class="sm alt" onclick="salinToken()">Salin token</button><button class="sm alt" onclick="tokenBaru()">Buat token baru</button><button class="sm" onclick="tesNotif()">Tes notifikasi</button></div>
       <p class="muted">Data yang diterima: {"nominal":10000,"pengirim":"Budi","ref":"ABC123"}</p></div>
     <div class="card adm"><b>Cadangan data</b><p class="muted">Unduh semua data stok ke sebuah file.</p><button class="alt" onclick="backup()">Unduh Cadangan</button></div>
+    <div class="card instCard hide"><b>📲 Aplikasi Warungku</b>
+      <p class="muted">Install supaya aplikasi <b>Warungku</b> muncul sebagai ikon di layar HP atau komputer dan terbuka layar penuh seperti aplikasi biasa. Data tetap tersimpan di server, jadi tetap perlu internet.</p>
+      <button onclick="installApp()">Install aplikasi</button></div>
     <div class="card"><b>Akun saya</b><div class="muted" id="meInfo"></div>
       <label>Password lama<input id="pw_lama" type="password"></label><label>Password baru (min. 6 karakter)<input id="pw_baru" type="password"></label>
       <button style="margin-top:10px" onclick="gantiPassword()">Ganti Password</button></div>
@@ -366,7 +375,7 @@ function tanya(o){return new Promise(res=>{
   inp.type=o.tipe||'text';inp.inputMode=o.inputmode||'';inp.value=o.nilai==null?'':o.nilai;inp.placeholder=o.contoh||'';
   ok.textContent=o.ok||'OK';ok.className=o.bahaya?'red':'';
   ok.onclick=e=>{e.preventDefault();if(o.input&&o.wajib!==false&&!inp.value.trim()){inp.focus();return}hasil=o.input?inp.value:true;d.close()};
-  $('tBatal').onclick=()=>d.close();
+  $('tBatal').onclick=()=>d.close();$('tBatal').style.display=o.tanpaBatal?'none':'';
   d.onclose=()=>{d.onclose=null;res(hasil!==null?hasil:(o.input?null:false))};
   d.showModal();if(o.input)setTimeout(()=>{inp.focus();inp.select()},30);
 })}
@@ -668,7 +677,7 @@ function namaWarung(){return getProfil().warung||localStorage.namaWarung||'Maju 
 function applyNama(){
   const P=getProfil();
   document.querySelectorAll('.nmw').forEach(e=>e.textContent=namaWarung());
-  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v29';
+  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v30';
   document.title=namaWarung();
 }
 function renderProfil(){
@@ -1187,6 +1196,33 @@ const LOGO='data:image/webp;base64,UklGRgIeAQBXRUJQVlA4WAoAAAAQAAAABwIA1QEAQUxQS
   const tutup=()=>{sp.classList.add('out');setTimeout(()=>sp.remove(),600)};
   sp.onclick=tutup;setTimeout(tutup,2800);
 })();
+</script>
+<script>
+// ===== Install aplikasi (PWA) =====
+let promptInstall=null;
+const sudahTerinstall=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+function tampilInstall(){
+  const tampil=!sudahTerinstall();
+  document.querySelectorAll('.instBtn,.instCard').forEach(el=>el.classList.toggle('hide',!tampil));
+}
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();promptInstall=e;tampilInstall()});
+window.addEventListener('appinstalled',()=>{promptInstall=null;tampilInstall();toast('Aplikasi terinstall ✅ Cek ikon Warungku di layar HP/komputer')});
+async function installApp(){
+  if(promptInstall){
+    promptInstall.prompt();
+    const r=await promptInstall.userChoice.catch(()=>null);
+    if(r&&r.outcome==='accepted')promptInstall=null;
+    return;
+  }
+  const ua=navigator.userAgent;
+  const ios=/iPhone|iPad|iPod/.test(ua)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+  const pesan=ios
+    ?'Di iPhone/iPad (pakai Safari):\n1. Ketuk tombol Bagikan (kotak dengan panah ke atas) di bawah layar.\n2. Pilih "Tambah ke Layar Utama".\n3. Ketuk "Tambah".'
+    :'1. Buka menu browser (titik tiga ⋮ di pojok kanan atas).\n2. Pilih "Install aplikasi" atau "Tambahkan ke layar utama".\n3. Ketuk "Install".\n\nKalau pilihan itu tidak ada, buka aplikasi ini pakai Google Chrome.';
+  tanya({judul:'Cara install aplikasi',pesan,ok:'Mengerti',tanpaBatal:true});
+}
+tampilInstall();
+if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('/sw.js').catch(()=>{}));
 </script>
 <div id="struk"></div>
 <dialog id="dlgTanya">

@@ -143,10 +143,15 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const sha = x => crypto.createHash('sha256').update(String(x)).digest('hex');
 const hashPw = (pw, salt) => crypto.scryptSync(String(pw), salt, 32).toString('hex');
 const cekPw = (u, pw) => { try { return crypto.timingSafeEqual(Buffer.from(hashPw(pw, u.salt), 'hex'), Buffer.from(u.hash, 'hex')); } catch (e) { return false; } };
-function buatUser(nama, password, role) { const salt = crypto.randomBytes(16).toString('hex'); return { id: uid(), nama, role, salt, hash: hashPw(password, salt) }; }
+function buatUser(nama, password, role) { const salt = crypto.randomBytes(16).toString('hex'); return { id: uid(), nama, role, salt, hash: hashPw(password, salt), dibuat: Date.now() }; }
+// Admin aplikasi (pengelola Dagangku Laris, bukan pemilik warung): bisa melihat semua warung & pengguna dan menghapus transaksi.
+// Nama akunnya diatur lewat env ADMIN_APLIKASI (pisahkan dengan koma); kalau kosong, akun "majubersama".
+const ADMIN_APLIKASI = (process.env.ADMIN_APLIKASI || 'majubersama').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+const adminAplikasi = u => !!u && ADMIN_APLIKASI.includes(String(u.nama).toLowerCase());
 function buatSesi(u) {
   const tok = crypto.randomBytes(32).toString('hex');
   root.sessions = root.sessions.filter(x => x.exp > Date.now());
+  u.masuk = Date.now(); u.jumlahMasuk = (u.jumlahMasuk || 0) + 1; // dicatat untuk halaman Data Pengguna Aplikasi
   root.sessions.push({ h: sha(tok), uid: u.id, exp: Date.now() + 30 * 864e5 }); save(); return tok;
 }
 const gagal = new Map();
@@ -197,7 +202,7 @@ app.use('/api', (req, res, next) => {
   if (!izin(user, req)) return res.status(403).json({ error: 'Peran ' + user.role + ' tidak punya akses ke fitur ini' });
   als.run(toko, next);
 });
-const infoUser = u => ({ nama: u.nama, role: u.role, warung: (root.toko[u.tokoId] && root.toko[u.tokoId].profil.warung) || '' });
+const infoUser = u => ({ nama: u.nama, role: u.role, warung: (root.toko[u.tokoId] && root.toko[u.tokoId].profil.warung) || '', ...(adminAplikasi(u) ? { adminAplikasi: true } : {}) });
 const cekNamaPw = b => {
   const nama = String(b.nama || '').trim().slice(0, 40);
   if (!nama) return { error: 'Nama wajib diisi' };
@@ -227,7 +232,7 @@ app.post('/api/auth/daftar-warung', (req, res) => {
   if (!warung) return res.status(400).json({ error: 'Nama warung wajib diisi' });
   const c = cekNamaPw(b); if (c.error) return res.status(400).json(c);
   let id; do id = 'w' + crypto.randomBytes(6).toString('hex'); while (root.toko[id]);
-  root.toko[id] = rapikanToko({ profil: { warung, pemilik: c.nama }, contohDihapus: true }); isiKategoriStandar(root.toko[id]);
+  root.toko[id] = rapikanToko({ profil: { warung, pemilik: c.nama }, contohDihapus: true, dibuat: Date.now() }); isiKategoriStandar(root.toko[id]);
   const u = { ...buatUser(c.nama, b.password, 'pemilik'), tokoId: id }; root.users.push(u); req.t = root.toko[id];
   catatGagal(key, 60 * 60e3); // dihitung juga yang berhasil: maks 5 warung baru per jam per jaringan
   res.json({ token: buatSesi(u), user: infoUser(u) });
@@ -927,16 +932,18 @@ app.post('/api/pulihkan', (req, res) => {
   audit(t, 'Data dipulihkan', 'Dari ' + asal + ' · ' + t.items.length + ' barang, ' + t.sales.length + ' penjualan', req.user.nama); res.locals.sudahDicatat = true;
   save(); res.json({ ok: true, barang: t.items.length, penjualan: t.sales.length });
 });
-// ---- Hapus semua transaksi (khusus pemilik), mis. untuk membersihkan transaksi percobaan ----
+// ---- Hapus semua transaksi (khusus admin aplikasi), mis. untuk membersihkan transaksi percobaan ----
 // Penjualan, kasbon, dan tutup kasir dihapus; stok dari penjualan yang belum dibatalkan dikembalikan.
 // Barang, kategori, pengguna, pengeluaran, barang masuk, dan Riwayat Aktivitas tetap. Data sebelumnya disimpan dulu di server.
 app.post('/api/hapus-transaksi', (req, res) => {
+  if (!adminAplikasi(req.user)) return res.status(403).json({ error: 'Hanya admin aplikasi yang bisa menghapus semua transaksi' });
   if (String((req.body || {}).konfirmasi || '').trim().toUpperCase() !== 'HAPUS') return res.status(400).json({ error: 'Ketik HAPUS untuk konfirmasi' });
-  const t = T();
+  const tokoId = (req.body || {}).tokoId || req.user.tokoId, t = root.toko[tokoId];
+  if (!t) return res.status(404).json({ error: 'Warung tidak ditemukan' });
   try {
     fs.mkdirSync(CADANGAN_DIR, { recursive: true });
     const sekarang = {}; for (const k of KUNCI_PULIH()) sekarang[k] = t[k];
-    fs.writeFileSync(path.join(CADANGAN_DIR, 'sebelum-hapus-transaksi-' + req.user.tokoId + '-' + Date.now() + '.json'), JSON.stringify(sekarang));
+    fs.writeFileSync(path.join(CADANGAN_DIR, 'sebelum-hapus-transaksi-' + tokoId + '-' + Date.now() + '.json'), JSON.stringify(sekarang));
   } catch (e) { return res.status(500).json({ error: 'Gagal menyimpan cadangan dulu, tidak ada yang dihapus: ' + e.message }); }
   let kembali = 0;
   for (const x of t.tx) if (x.type === 'out' && !x.batal) { const it = t.items.find(i => i.id === x.itemId); if (it) { it.stok = Math.round(((+it.stok || 0) + x.qty) * 100) / 100; kembali++; } }
@@ -946,6 +953,22 @@ app.post('/api/hapus-transaksi', (req, res) => {
   for (const q of t.qris) { q.matched = false; delete q.saleId; }
   audit(t, 'Semua transaksi dihapus', jual + ' penjualan (Rp ' + omzet + '), kasbon & tutup kasir dikosongkan, stok dikembalikan (' + kembali + ' catatan)', req.user.nama); res.locals.sudahDicatat = true;
   save(); res.json({ ok: true, penjualan: jual, omzet });
+});
+// ---- Data semua warung & pengguna (khusus admin aplikasi). Password tidak pernah dikirim. ----
+app.get('/api/admin-aplikasi', (req, res) => {
+  if (!adminAplikasi(req.user)) return res.status(403).json({ error: 'Hanya admin aplikasi' });
+  const aktif = new Map(); for (const x of root.sessions) if (x.exp > Date.now()) aktif.set(x.uid, true);
+  const warung = Object.entries(root.toko).map(([id, t]) => {
+    const us = root.users.filter(u => u.tokoId === id);
+    const sl = t.sales.filter(x => !x.batal), awalAudit = t.audit.length ? t.audit[0].t : 0;
+    const terakhir = Math.max(0, ...t.audit.map(a => a.t).slice(-1), ...sl.map(x => x.masuk || x.t).slice(-1), ...us.map(u => u.masuk || 0));
+    return { id, nama: t.profil.warung || '(tanpa nama)', pemilik: t.profil.pemilik || '', hp: t.profil.hp || '', alamat: t.profil.alamat || '',
+      dibuat: t.dibuat || awalAudit || us.reduce((m, u) => u.dibuat && (!m || u.dibuat < m) ? u.dibuat : m, 0), terakhir,
+      barang: t.items.length, penjualan: sl.length, omzet: sl.reduce((a, x) => a + x.total, 0),
+      penjualan30: sl.filter(x => x.t > Date.now() - 30 * 864e5).length,
+      pengguna: us.map(u => ({ id: u.id, nama: u.nama, role: u.role, dibuat: u.dibuat || 0, masuk: u.masuk || 0, jumlahMasuk: u.jumlahMasuk || 0, sedangMasuk: aktif.has(u.id), adminAplikasi: adminAplikasi(u) })) };
+  }).sort((a, b) => b.terakhir - a.terakhir);
+  res.json({ warung, totalWarung: warung.length, totalPengguna: root.users.length });
 });
 app.get('/api/backup', (req, res) => {
   res.setHeader('Content-Disposition', 'attachment; filename="warung-stok-cadangan.json"');

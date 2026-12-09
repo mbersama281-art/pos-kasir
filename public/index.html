@@ -199,9 +199,6 @@ dialog::backdrop{background:#0008}
         <label>Cadangan otomatis di server<select id="pulihTgl"></select></label>
         <div class="row" style="gap:8px;margin-top:10px;justify-content:flex-start;flex-wrap:wrap"><button class="sm red" onclick="pulihkanTgl()">Pulihkan tanggal ini</button>
         <label class="btn sm alt" style="display:inline-block;margin:0;padding:7px 12px;font-size:14px;background:#e4eaf7;color:var(--ink);cursor:pointer">Pulihkan dari file…<input type="file" accept=".json,application/json" class="hide" onchange="pulihkanFile(this)"></label></div></div></div>
-    <div class="card pml" style="border-color:#f5b5b5"><b>Hapus semua transaksi</b>
-      <p class="muted">Untuk membersihkan transaksi percobaan. Yang dihapus: semua penjualan, kasbon, dan riwayat tutup kasir. Stok dari penjualan dikembalikan. Barang, kategori, pengguna, pengeluaran, dan barang masuk tetap. Data sebelumnya disimpan dulu di server (bisa dipulihkan).</p>
-      <button class="red" onclick="hapusSemuaTransaksi()">Hapus semua transaksi</button></div>
     <div class="card instCard hide"><b>📲 Aplikasi Dagangku Laris</b>
       <p class="muted">Install supaya aplikasi <b>Dagangku Laris</b> muncul sebagai ikon di layar HP atau komputer dan terbuka layar penuh seperti aplikasi biasa. Data tetap tersimpan di server, jadi tetap perlu internet.</p>
       <button onclick="installApp()">Install aplikasi</button></div>
@@ -219,6 +216,12 @@ dialog::backdrop{background:#0008}
     <input id="kbCari" placeholder="🔍 Cari nama pelanggan..." oninput="renderKasbon()">
     <label class="row" style="justify-content:flex-start;gap:8px;margin:8px 0"><input type="checkbox" id="kbSemua" style="width:auto;margin:0" onchange="renderKasbon()"> Tampilkan juga yang sudah lunas</label>
     <div id="kbList"></div></section>
+
+  <section id="tab-adminapp" class="hide"><h2 class="ptitle">Data Pengguna Aplikasi</h2>
+    <p class="muted" style="margin-top:-6px">Khusus admin aplikasi. Semua warung dan akun yang terdaftar di Dagangku Laris. Password tidak pernah ditampilkan.</p>
+    <div class="stats" id="aaRingkas"></div>
+    <div class="row" style="gap:8px;margin:12px 0"><input id="aaCari" placeholder="🔍 Cari warung, pemilik, atau nama akun..." oninput="renderAdminApp()" style="margin:0"><button class="sm alt" style="white-space:nowrap" onclick="unduhPengguna()">⬇ CSV</button></div>
+    <div id="aaList"></div></section>
 
   <section id="tab-tutup" class="hide"><h2 class="ptitle">Tutup Kasir</h2>
     <p class="muted" style="margin-top:-6px">Hitung uang tunai di laci, lalu cocokkan dengan catatan aplikasi. Lakukan tiap selesai jaga / tutup warung.</p>
@@ -455,8 +458,9 @@ const PAGES=[
 {g:'Manajemen',k:'lap',n:'Laporan',i:'📈',w:'untung omzet penjualan',s:'lap'},
 {g:'Sistem',k:'pengaturan',n:'Pengaturan',i:'⚙️',w:'nama warung cadangan profil keluar',s:'pengaturan'},
 {g:'Sistem',k:'aktivitas',n:'Riwayat Aktivitas',i:'📋',w:'log audit catatan perubahan',s:'aktivitas'},
+{g:'Sistem',k:'adminapp',n:'Data Pengguna Aplikasi',i:'🛡️',w:'admin aplikasi semua warung pengguna daftar akun hapus transaksi',s:'adminapp'},
 {g:'Sistem',k:'pengguna',n:'Pengguna',i:'🔐',w:'akun login kasir admin pemilik password',s:'pengguna'}];
-const SECS=['tutup','opname','kasbon','beranda','stok','kasir','pesanan','lap','penjualan','riwayat','kontak','pengaturan','kategori','keuangan','aktivitas','pengguna'];
+const SECS=['adminapp','tutup','opname','kasbon','beranda','stok','kasir','pesanan','lap','penjualan','riwayat','kontak','pengaturan','kategori','keuangan','aktivitas','pengguna'];
 let kJenis='pelanggan', curK='beranda';
 function tab(k){
   const p=PAGES.find(x=>x.k===k)||{s:k};
@@ -481,6 +485,7 @@ function tab(k){
   if(sec==='pengguna') loadPengguna();
   if(sec==='kasbon') loadKasbon();
   if(sec==='tutup') loadTutup();
+  if(sec==='adminapp') loadAdminApp();
   if(sec==='opname') loadOpname();
   if(sec==='kontak'){kJenis=k==='supplier'?'supplier':'pelanggan';loadKontak()}
   if(sec==='pengaturan'){renderProfil();$('meInfo').textContent=ME?ME.nama+' · '+ME.role:'';if(ME&&ME.role!=='kasir')loadIntegrasi();if(ME&&ME.role==='pemilik')loadCadangan()}
@@ -729,6 +734,7 @@ async function simpanKontak(){
 async function hapusKontak(id){if(!await konfirmasi('Hapus data ini?'))return;try{await api('/api/kontak/'+id,'DELETE');loadKontak()}catch(e){toast(e.message)}}
 function canSec(sec){
   if(!ME) return false;
+  if(sec==='adminapp') return !!ME.adminAplikasi;
   if(ME.role==='pemilik') return true;
   if(ME.role==='admin') return sec!=='pengguna';
   return ['kasir','penjualan','pengaturan','kasbon','tutup'].includes(sec);
@@ -835,7 +841,7 @@ function namaWarung(){return getProfil().warung||localStorage.namaWarung||'Maju 
 function applyNama(){
   const P=getProfil();
   document.querySelectorAll('.nmw').forEach(e=>e.textContent=namaWarung());
-  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v41';
+  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v42';
   document.title=namaWarung();
 }
 function renderProfil(){
@@ -903,11 +909,32 @@ async function pulihkanFile(inp){
   let data;try{data=JSON.parse(await f.text())}catch(e){toast('File tidak bisa dibaca. Pilih file cadangan .json dari tombol Unduh Cadangan.');return}
   pulihkan({data},'isi file "'+f.name+'"');
 }
-async function hapusSemuaTransaksi(){
-  const v=await tanya({judul:'Hapus semua transaksi?',pesan:'Semua penjualan, kasbon, dan riwayat tutup kasir akan dihapus, dan stoknya dikembalikan. Tidak bisa dibatalkan dari sini.\n\nKetik HAPUS untuk lanjut.',input:true,label:'Ketik HAPUS',ok:'Hapus semua',bahaya:true});
+// ===== Admin aplikasi: semua warung & pengguna =====
+let aaData=null;
+const tgl=t=>t?new Date(t).toLocaleDateString('id-ID',{day:'numeric',month:'short',year:'numeric',timeZone:'Asia/Jakarta'}):'-';
+const lalu=t=>{if(!t)return 'belum pernah';const m=(Date.now()-t)/6e4;return m<2?'baru saja':m<60?Math.round(m)+' menit lalu':m<1440?Math.round(m/60)+' jam lalu':Math.round(m/1440)+' hari lalu'};
+async function loadAdminApp(){try{aaData=await api('/api/admin-aplikasi');renderAdminApp()}catch(e){toast(e.message)}}
+function renderAdminApp(){
+  if(!aaData)return;const q=$('aaCari').value.trim().toLowerCase(),d=aaData;
+  const aktif7=d.warung.filter(w=>w.terakhir>Date.now()-7*864e5).length,online=d.warung.reduce((a,w)=>a+w.pengguna.filter(u=>u.sedangMasuk).length,0);
+  $('aaRingkas').innerHTML=`<div class="stat"><small>Warung terdaftar</small><b>${d.totalWarung}</b></div><div class="stat"><small>Akun pengguna</small><b>${d.totalPengguna}</b></div><div class="stat"><small>Warung aktif 7 hari</small><b>${aktif7}</b></div><div class="stat"><small>Akun masih login</small><b>${online}</b></div>`;
+  const l=d.warung.filter(w=>!q||[w.nama,w.pemilik,w.hp,w.alamat,...w.pengguna.map(u=>u.nama)].join(' ').toLowerCase().includes(q));
+  $('aaList').innerHTML=l.map(w=>`<div class="card"><div class="row" style="align-items:flex-start"><div style="min-width:0"><b style="font-size:16px">${esc(w.nama)}</b><div class="muted">${w.pemilik?'Pemilik '+esc(w.pemilik):''}${w.hp?' · '+esc(w.hp):''}${w.alamat?' · '+esc(w.alamat):''}</div><div class="muted">Daftar ${tgl(w.dibuat)} · aktif ${lalu(w.terakhir)}</div></div><span class="badge${w.terakhir>Date.now()-7*864e5?'':' low'}">${w.terakhir>Date.now()-7*864e5?'aktif':'sepi'}</span></div>
+    <div class="muted" style="margin-top:6px">${w.barang} barang · ${w.penjualan} penjualan (${w.penjualan30} dalam 30 hari) · omzet ${rp(w.omzet)}</div>
+    <details style="margin-top:8px"><summary><b>${w.pengguna.length} akun</b></summary>${w.pengguna.map(u=>`<div class="row" style="padding:7px 0;border-top:1px solid var(--line)"><div><b>${esc(u.nama)}</b> <span class="badge" style="font-size:11px">${esc(u.role)}</span>${u.adminAplikasi?' <span class="badge" style="font-size:11px;background:#fde68a;color:#78350f">admin aplikasi</span>':''}${u.sedangMasuk?' <span class="muted">🟢</span>':''}<div class="muted">dibuat ${tgl(u.dibuat)} · terakhir masuk ${lalu(u.masuk)}${u.jumlahMasuk?' · '+u.jumlahMasuk+'x masuk':''}</div></div></div>`).join('')||'<p class="muted">Belum ada akun.</p>'}</details>
+    <div style="text-align:right;margin-top:8px"><button class="sm red" onclick="hapusSemuaTransaksi('${w.id}')">Hapus semua transaksi</button></div></div>`).join('')||'<p class="muted" style="text-align:center">Tidak ketemu.</p>';
+}
+function unduhPengguna(){
+  if(!aaData)return;const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"',L=[['Warung','Pemilik warung','HP','Alamat','Warung daftar','Akun','Peran','Akun dibuat','Terakhir masuk','Jumlah masuk','Barang','Penjualan','Omzet']];
+  for(const w of aaData.warung)for(const u of (w.pengguna.length?w.pengguna:[{}]))L.push([w.nama,w.pemilik,w.hp,w.alamat,tgl(w.dibuat),u.nama||'',u.role||'',tgl(u.dibuat),u.masuk?new Date(u.masuk).toLocaleString('id-ID'):'',u.jumlahMasuk||0,w.barang,w.penjualan,w.omzet]);
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+L.map(r=>r.map(q).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}));a.download='pengguna-dagangku-'+new Date().toISOString().slice(0,10)+'.csv';a.click();
+}
+async function hapusSemuaTransaksi(tokoId){
+  const w=aaData&&aaData.warung.find(x=>x.id===tokoId),nm=w?w.nama:'warung ini';
+  const v=await tanya({judul:'Hapus semua transaksi '+nm+'?',pesan:'Semua penjualan, kasbon, dan riwayat tutup kasir akan dihapus, dan stoknya dikembalikan. Tidak bisa dibatalkan dari sini.\n\nKetik HAPUS untuk lanjut.',input:true,label:'Ketik HAPUS',ok:'Hapus semua',bahaya:true});
   if(v===null)return;
   if(String(v).trim().toUpperCase()!=='HAPUS'){toast('Belum dihapus: ketik HAPUS untuk konfirmasi');return}
-  try{const r=await api('/api/hapus-transaksi','POST',{konfirmasi:'HAPUS'});cart=[];localStorage.removeItem('keranjang_out');toast('Terhapus ✅ '+r.penjualan+' penjualan. Stok sudah dikembalikan.');load()}catch(e){toast(e.message)}
+  try{const r=await api('/api/hapus-transaksi','POST',{konfirmasi:'HAPUS',tokoId});toast('Terhapus ✅ '+r.penjualan+' penjualan di '+nm+'. Stok sudah dikembalikan.');loadAdminApp();load()}catch(e){toast(e.message)}
 }
 async function loadBeranda(){
   try{

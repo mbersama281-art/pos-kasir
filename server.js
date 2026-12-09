@@ -509,42 +509,115 @@ app.get('/api/report', (req, res) => {
 });
 
 // Scan foto -> AI vision
-app.post('/api/scan', async (req, res) => {
+// ---- Kenali barang: dari barcode (database online Open Food Facts) atau dari foto kemasan (AI) ----
+// Tebak kategori & merek dari daftar kategori warung ini: merek yang cocok paling panjang di nama/merek produk.
+function tebakKategoriMerek(nama, merek) {
+  const n = ' ' + String(nama || '').toLowerCase() + ' ', m = String(merek || '').toLowerCase().trim();
+  let best = null;
+  for (const k of T().kategori) for (const mk of (k.merek || [])) {
+    const x = mk.toLowerCase();
+    // merek yang tertulis di nama produk paling diutamakan, lalu yang sama dengan merek dari database/AI
+    const skor = n.includes(' ' + x + ' ') ? 1000 + x.length : (m && (m === x || m.startsWith(x + ' '))) ? x.length : 0;
+    if (skor && (!best || skor > best.skor)) best = { kategori: k.nama, merek: mk, skor };
+  }
+  return best && { kategori: best.kategori, merek: best.merek };
+}
+// Kategori Open Food Facts -> kategori umum warung (urutan penting: yang lebih khusus dulu)
+const PETA_KATEGORI = [
+  [/energy-drinks/, 'Minuman Energi & Serbuk'], [/waters/, 'Air Mineral'], [/instant-noodles|noodles|pastas/, 'Mie Instan'],
+  [/coffees|teas|tea-bags/, 'Kopi & Teh Seduh'], [/ice-creams/, 'Es Krim'], [/milks|dairies|yogurts|creamers/, 'Susu'],
+  [/biscuits|breads|wafers|cakes|cookies/, 'Biskuit & Roti'], [/candies|chocolates|confectioneries|chewing-gum/, 'Permen & Cokelat'],
+  [/chips|crisps|snacks|crackers|nuts/, 'Makanan Ringan'], [/sauces|condiments|spices|seasonings|soy-sauces|ketchup/, 'Bumbu Dapur'],
+  [/canned|instant-soups|sardines/, 'Makanan Kaleng & Instan'], [/rices|sugars|oils|flours|eggs|salts/, 'Sembako'],
+  [/beverages|sodas|juices|drinks/, 'Minuman Botol & Kaleng'], [/soaps|shampoos|toothpastes|hygiene/, 'Sabun & Perlengkapan Mandi'], [/detergents|cleaning/, 'Deterjen & Kebersihan']
+];
+function kategoriDariTag(tags) {
+  const t = (tags || []).join(' ');
+  for (const [re, nama] of PETA_KATEGORI) if (re.test(t)) { const k = T().kategori.find(x => x.nama.toLowerCase() === nama.toLowerCase()); if (k) return k.nama; }
+  return '';
+}
+const cacheBarcode = new Map(); // kode -> {t, data}; hasil "tidak ketemu" juga disimpan supaya tidak bertanya berulang
+const BARCODE_TIMEOUT = +process.env.BARCODE_TIMEOUT_MS || 7000;
+async function cariOnline(kode) {
+  const c = cacheBarcode.get(kode);
+  if (c && Date.now() - c.t < (c.data ? 7 : 1) * 864e5) return c.data;
+  const ac = new AbortController(), tm = setTimeout(() => ac.abort(), BARCODE_TIMEOUT);
   try {
-    const key = process.env.ANTHROPIC_API_KEY;
-    if (!key) return res.status(500).json({ error: 'ANTHROPIC_API_KEY belum diset di Railway' });
-    const data = String(req.body.image || '').replace(/^data:image\/\w+;base64,/, '');
-    if (!data) return res.status(400).json({ error: 'Foto kosong' });
+    const url = (process.env.BARCODE_API_URL || 'https://world.openfoodfacts.org/api/v2/product/') + encodeURIComponent(kode) + '?fields=product_name,product_name_id,product_name_en,generic_name,brands,quantity,categories_tags';
+    const r = await fetch(url, { signal: ac.signal, headers: { 'user-agent': 'DagangkuLaris/1.0 (aplikasi kasir warung)' } });
+    if (r.status === 404) { cacheBarcode.set(kode, { t: Date.now(), data: null }); return null; }
+    if (!r.ok) throw new Error('database barcode sedang bermasalah (' + r.status + ')');
+    const j = await r.json(), p = j && j.status === 1 && j.product;
+    const nama = p && String(p.product_name_id || p.product_name || p.product_name_en || p.generic_name || '').trim();
+    const data = nama ? { nama, merek: String(p.brands || '').split(',')[0].trim(), ukuran: String(p.quantity || '').trim(), tags: p.categories_tags || [] } : null;
+    cacheBarcode.set(kode, { t: Date.now(), data });
+    if (cacheBarcode.size > 5000) cacheBarcode.delete(cacheBarcode.keys().next().value);
+    return data;
+  } catch (e) {
+    throw new Error(e.name === 'AbortError' ? 'database barcode online tidak menjawab (internet lambat?)' : /bermasalah/.test(e.message) ? e.message : 'tidak bisa terhubung ke database barcode online');
+  } finally { clearTimeout(tm); }
+}
+app.get('/api/barcode/:kode', async (req, res) => {
+  const kode = String(req.params.kode || '').replace(/\D/g, '');
+  if (kode.length < 6 || kode.length > 14) return res.status(400).json({ error: 'Barcode harus 6–14 angka' });
+  const ada = T().items.find(i => [i.kode, i.kodeDus].some(k => k && String(k).replace(/\D/g, '').replace(/^0+/, '') === kode.replace(/^0+/, '')));
+  if (ada) return res.json({ ketemu: false, sudahAda: { id: ada.id, nama: ada.nama } });
+  let d;
+  try { d = await cariOnline(kode); } catch (e) { return res.json({ ketemu: false, gagal: e.message }); }
+  if (!d) return res.json({ ketemu: false });
+  let nama = d.nama;
+  if (d.merek && !nama.toLowerCase().includes(d.merek.toLowerCase())) nama = d.merek + ' ' + nama;
+  if (d.ukuran && !nama.toLowerCase().replace(/\s/g, '').includes(d.ukuran.toLowerCase().replace(/\s/g, ''))) nama += ' ' + d.ukuran;
+  nama = nama.replace(/\s+/g, ' ').slice(0, 80);
+  const km = tebakKategoriMerek(nama, d.merek);
+  res.json({ ketemu: true, sumber: 'Open Food Facts', nama, merek: km ? km.merek : d.merek, kategori: km ? km.kategori : kategoriDariTag(d.tags) });
+});
 
-    const r = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
+// Scan foto -> AI vision. mode "barang": untuk form tambah barang (nama, merek, kategori, satuan dari kemasan).
+app.post('/api/scan', async (req, res) => {
+  const key = process.env.ANTHROPIC_API_KEY;
+  if (!key) return res.status(503).json({ error: 'Fitur baca foto belum aktif (ANTHROPIC_API_KEY belum diisi di Railway). Isi nama barang manual dulu.' });
+  const m0 = String(req.body.image || '').match(/^data:(image\/(?:jpeg|png|webp|gif));base64,/), media = m0 ? m0[1] : 'image/jpeg';
+  const data = String(req.body.image || '').replace(/^data:image\/\w+;base64,/, '');
+  if (!data) return res.status(400).json({ error: 'Foto kosong' });
+  const barang = req.body.mode === 'barang', kats = T().kategori.map(k => k.nama);
+  const teks = barang
+    ? 'Ini foto kemasan barang dagangan warung di Indonesia. Baca tulisan di kemasannya. Balas HANYA JSON tanpa teks lain: ' +
+      '{"nama":"merek + nama produk + varian/rasa + ukuran persis seperti di kemasan, contoh: Indomie Mi Goreng Rendang 91g","merek":"merek saja, contoh: Indomie",' +
+      '"kategori":"pilih SATU yang paling cocok dari daftar ini, atau kosong kalau tidak ada yang cocok: ' + kats.join(' | ') + '",' +
+      '"satuan":"satuan jual terkecil: pcs/bungkus/botol/sachet/kaleng/kg/liter","barcode":"angka barcode kalau terlihat jelas, kalau tidak kosong","yakin":"tinggi/sedang/rendah"}. ' +
+      'Jangan mengarang: kalau tulisan tidak terbaca atau ini bukan kemasan produk, isi nama dengan "".'
+    : 'Ini foto barang dagangan warung di Indonesia. Kenali produknya. ' +
+      'Balas HANYA JSON tanpa teks lain: {"nama":"nama produk + merek + ukuran, contoh: Indomie Goreng 85g",' +
+      '"satuan":"pcs/bungkus/slop/botol/renteng/dus/kg/liter","barcode":"angka barcode jika terbaca, kalau tidak kosong",' +
+      '"yakin":"tinggi/sedang/rendah"}. Jika bukan produk, isi nama dengan "".';
+  const ac = new AbortController(), tm = setTimeout(() => ac.abort(), 45000);
+  try {
+    const r = await fetch((process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com') + '/v1/messages', {
+      method: 'POST', signal: ac.signal,
       headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({
-        model: MODEL, max_tokens: 300,
-        messages: [{ role: 'user', content: [
-          { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } },
-          { type: 'text', text: 'Ini foto barang dagangan warung di Indonesia. Kenali produknya. ' +
-            'Balas HANYA JSON tanpa teks lain: {"nama":"nama produk + merek + ukuran, contoh: Indomie Goreng 85g",' +
-            '"satuan":"pcs/bungkus/slop/botol/renteng/dus/kg/liter","barcode":"angka barcode jika terbaca, kalau tidak kosong",' +
-            '"yakin":"tinggi/sedang/rendah"}. Jika bukan produk, isi nama dengan "".' }
-        ] }]
-      })
+      body: JSON.stringify({ model: MODEL, max_tokens: 400, messages: [{ role: 'user', content: [
+        { type: 'image', source: { type: 'base64', media_type: media, data } }, { type: 'text', text: teks }] }] })
     });
-    const j = await r.json();
-    if (!r.ok) return res.status(500).json({ error: j.error?.message || 'Gagal memanggil AI' });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return res.status(502).json({ error: 'AI gagal membaca foto: ' + ((j.error && j.error.message) || r.status) });
     const txt = (j.content || []).map(c => c.text || '').join('');
     const m = txt.match(/\{[\s\S]*\}/);
-    if (!m) return res.status(500).json({ error: 'AI tidak memberi hasil yang bisa dibaca' });
-    const out = JSON.parse(m[0]);
-    const nama = String(out.nama || '').toLowerCase();
-    const match = nama && T().items.find(i => {
-      const n = i.nama.toLowerCase();
-      return n === nama || n.includes(nama) || nama.includes(n);
-    });
+    let out; try { out = m && JSON.parse(m[0]); } catch (e) { out = null; }
+    if (!out) return res.status(502).json({ error: 'AI tidak memberi hasil yang bisa dibaca. Coba foto lagi lebih dekat & terang.' });
+    out.nama = String(out.nama || '').trim().slice(0, 80);
+    if (barang) {
+      const km = tebakKategoriMerek(out.nama, out.merek);
+      const kat = kats.find(k => k.toLowerCase() === String(out.kategori || '').toLowerCase().trim());
+      return res.json({ nama: out.nama, merek: km ? km.merek : String(out.merek || '').trim().slice(0, 60), kategori: km ? km.kategori : (kat || ''),
+        satuan: String(out.satuan || '').toLowerCase().trim(), barcode: String(out.barcode || '').replace(/\D/g, ''), yakin: out.yakin || '' });
+    }
+    const nama = out.nama.toLowerCase();
+    const match = nama && T().items.find(i => { const n = i.nama.toLowerCase(); return n === nama || n.includes(nama) || nama.includes(n); });
     res.json({ ...out, match: match ? (req.user.role === 'kasir' ? tanpaModal(match) : match) : null });
   } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
+    res.status(502).json({ error: e.name === 'AbortError' ? 'AI terlalu lama menjawab. Coba lagi, atau isi manual.' : 'Tidak bisa menghubungi AI saat ini. Coba lagi sebentar lagi, atau isi manual.' });
+  } finally { clearTimeout(tm); }
 });
 
 

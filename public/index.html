@@ -385,7 +385,7 @@ dialog::backdrop{background:#0008}
     <label>Harga beli per satuan<input id="f_beli" type="number" inputmode="numeric"></label>
     <label>Harga jual per satuan<input id="f_jual" type="number" inputmode="numeric"></label>
     <label>Harga jual per <span class="nmBesar">dus</span><input id="f_jualDus" type="number" inputmode="numeric"></label>
-    <label>Barcode satuan (opsional)<span style="display:flex;gap:6px"><input id="f_kode" oninput="statusScan()" inputmode="numeric" placeholder="scan atau ketik" style="flex:1;min-width:0"><button type="button" class="sm alt" style="margin:0" onclick="scanKeForm('f_kode')" title="Scan pakai kamera">📷 Scan</button></span></label>
+    <label>Barcode satuan (opsional)<span style="display:flex;gap:6px"><input id="f_kode" oninput="statusScan()" onchange="kenaliBarcode(this.value)" inputmode="numeric" placeholder="scan atau ketik" style="flex:1;min-width:0"><button type="button" class="sm alt" style="margin:0" onclick="scanKeForm('f_kode')" title="Scan pakai kamera">📷 Scan</button></span></label>
     <label>Barcode <span class="nmBesar">dus</span> (opsional)<span style="display:flex;gap:6px"><input id="f_kodeDus" oninput="statusScan()" inputmode="numeric" placeholder="scan atau ketik" style="flex:1;min-width:0"><button type="button" class="sm alt" style="margin:0" onclick="scanKeForm('f_kodeDus')" title="Scan pakai kamera">📷 Scan</button></span></label>
     
     
@@ -401,6 +401,10 @@ dialog::backdrop{background:#0008}
     <div class="row" style="gap:8px;flex-wrap:wrap"><div><b>Scan barcode dulu</b><div class="muted" id="f_statusScan">Barang tanpa barcode? Lewati saja, langsung Simpan.</div></div>
     <button type="button" onclick="scanDulu()">📷 Scan barcode</button></div>
     <div id="f_scanBox" class="hide" style="margin-top:8px"><video id="f_video" playsinline muted style="width:100%;max-height:45vh;object-fit:cover;border-radius:10px"></video><div class="row" style="margin-top:6px"><span class="muted" id="f_scanInfo">Arahkan kamera ke barcode…</span><button type="button" class="sm alt" onclick="stopScanForm()">Tutup kamera</button></div></div>
+    <div id="f_kenali" class="hide" style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px">
+      <div id="f_kenaliInfo" class="muted">Barang tanpa barcode? Foto kemasannya, nama &amp; kategori diisi otomatis.</div>
+      <label class="btn sm alt" id="f_fotoBtn" style="display:inline-block;margin:8px 0 0;padding:8px 12px;font-size:14px;background:#e4eaf7;color:var(--ink);cursor:pointer">📷 Foto kemasan (isi otomatis)<input type="file" accept="image/*" capture="environment" class="hide" onchange="fotoKemasan(this)"></label>
+    </div>
   </div>
   <div class="row" style="margin-top:14px">
     <button class="red sm" id="btnDel" onclick="hapus()">Hapus</button>
@@ -847,7 +851,7 @@ function namaWarung(){return getProfil().warung||localStorage.namaWarung||'Maju 
 function applyNama(){
   const P=getProfil();
   document.querySelectorAll('.nmw').forEach(e=>e.textContent=namaWarung());
-  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v38';
+  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v39';
   document.title=namaWarung();
 }
 function renderProfil(){
@@ -1195,8 +1199,46 @@ async function scanKeForm(field){
     fCam=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});
     const v=$('f_video');v.srcObject=fCam;$('f_scanBox').classList.remove('hide');$('f_scanInfo').textContent='Arahkan kamera ke barcode '+(field==='f_kode'?'satuan':$('f_besar').value)+'…';await v.play();
     const det=new BarcodeDetector();
-    fTimer=setInterval(async()=>{try{const r=await det.detect(v);if(r[0]&&r[0].rawValue){$(field).value=r[0].rawValue.trim();stopScanForm();statusScan();if(navigator.vibrate)navigator.vibrate(60);toast('Barcode terbaca: '+$(field).value+' ✅')}}catch(e){}},300);
-  }catch(e){stopScanForm();toast('Kamera tidak bisa dibuka: '+e.message)}
+    fTimer=setInterval(async()=>{try{const r=await det.detect(v);if(r[0]&&r[0].rawValue&&fTimer){$(field).value=r[0].rawValue.trim();stopScanForm();statusScan();if(navigator.vibrate)navigator.vibrate(60);toast('Barcode terbaca: '+$(field).value+' ✅');if(field==='f_kode')kenaliBarcode($(field).value)}}catch(e){}},300);
+  }catch(e){stopScanForm();toast('Kamera tidak bisa dibuka'+(e.name==='NotAllowedError'?' (izin kamera ditolak). Izinkan kamera di pengaturan browser, atau ketik angka barcodenya.':': '+e.message))}
+}
+// ===== Isi otomatis barang baru: barcode -> database online; kalau tidak ketemu -> foto kemasan (AI) =====
+// Hanya mengisi kolom yang masih kosong, dan semua kegagalan jatuh ke isi manual (tidak pernah menghalangi Simpan).
+let kenaliSeq=0,kodeDikenali='';
+const infoKenali=(h)=>{$('f_kenali').classList.remove('hide');$('f_kenaliInfo').innerHTML=h};
+function isiOtomatis(d,sumber){
+  const isi=[];
+  if(d.nama&&!$('f_nama').value.trim()){$('f_nama').value=d.nama;isi.push('nama')}
+  if(d.kategori&&!$('f_kategori').value&&kats.some(k=>k.nama===d.kategori)){isiPilihanKategori(d.kategori);aturRokok();isi.push('kategori')}
+  else isiSaranMerek();
+  const sat=String(d.satuan||'').toLowerCase();
+  if(sat&&$('f_satuan').value==='pcs'&&[...$('f_satuan').options].some(o=>o.value===sat)&&!/rokok/i.test($('f_kategori').value)){$('f_satuan').value=sat;hitungBeli()}
+  if(d.barcode&&bentukBarcode(d.barcode)&&!$('f_kode').value.trim()){$('f_kode').value=d.barcode;statusScan();isi.push('barcode')}
+  infoKenali(isi.length?'✅ Dari '+esc(sumber)+': <b>'+esc(d.nama)+'</b>'+(d.kategori?' · '+esc(d.kategori):'')+'. '+(isi.includes('nama')?'<b>Cek lagi namanya</b>, lalu isi':'Nama yang sudah Anda ketik tidak diubah. Isi')+' harga &amp; stok.':'ℹ️ '+esc(sumber)+' mengenali <b>'+esc(d.nama||'-')+'</b>, tapi kolomnya sudah Anda isi, jadi tidak diubah.');
+  if(isi.includes('nama'))$('f_nama').focus();
+}
+async function kenaliBarcode(kode){
+  kode=String(kode||'').trim();
+  if(editId||!bentukBarcode(kode)||kode===kodeDikenali||!dlg.open)return;
+  kodeDikenali=kode;const seq=++kenaliSeq;
+  infoKenali('🔎 Mencari barang dari barcode '+esc(kode)+'…');
+  let r;
+  try{r=await api('/api/barcode/'+encodeURIComponent(kode))}catch(e){r={ketemu:false,gagal:e.message}}
+  if(seq!==kenaliSeq||!dlg.open||editId)return;
+  if(r.sudahAda){infoKenali('⚠️ Barcode ini sudah dipakai <b>'+esc(r.sudahAda.nama)+'</b>. <button type="button" class="sm alt" onclick="openForm(\''+r.sudahAda.id+'\')">Buka barang itu</button>');return}
+  if(r.ketemu){isiOtomatis(r,'database barcode');return}
+  infoKenali((r.gagal?'⚠️ Database barcode tidak bisa dihubungi ('+esc(r.gagal)+').':'Barang ini belum ada di database barcode online.')+' <b>Foto kemasannya</b> supaya nama &amp; kategori diisi otomatis, atau ketik sendiri.');
+}
+async function fotoKemasan(inp){
+  const f=inp.files[0];inp.value='';if(!f)return;const seq=++kenaliSeq;
+  infoKenali('⏳ AI sedang membaca kemasan… (bisa 5–15 detik)');$('f_fotoBtn').classList.add('hide');
+  try{
+    const r=await api('/api/scan','POST',{image:await resize(f,1280),mode:'barang'});
+    if(seq!==kenaliSeq||!dlg.open)return;
+    if(!r.nama){infoKenali('😕 Tulisan di kemasan tidak terbaca. Coba foto lebih dekat &amp; terang (bagian depan kemasan), atau ketik nama barangnya sendiri.');return}
+    isiOtomatis(r,'foto kemasan'+(r.yakin==='rendah'?' (kurang yakin)':''));
+  }catch(e){if(seq===kenaliSeq){const m=e.offline?'Internet putus, foto tidak bisa dibaca.':e.message;infoKenali('⚠️ '+esc(m)+(/manual/i.test(m)?'':' Isi nama barang manual saja.'))}}
+  finally{$('f_fotoBtn').classList.remove('hide')}
 }
 dlg.addEventListener('close',()=>stopScanForm());
 // Langkah "Scan barcode dulu" sebelum Simpan: isi barcode satuan dulu, lalu barcode kemasan besar kalau ada isinya
@@ -1364,7 +1406,10 @@ function openForm(id, pre){
   $('f_stok').value = it.stok??''; isiStokForm(+it.stok||0, it.isi);
   $('f_besar').value=BS(it);gantiBesar();aturRokok();statusScan();
   $('btnDel').style.display = id?'':'none';
+  kenaliSeq++;kodeDikenali='';$('f_kenali').classList.toggle('hide',!!id);
+  $('f_kenaliInfo').textContent='Scan barcode untuk isi otomatis. Barang tanpa barcode? Foto kemasannya.';
   hitungBeli(); dlg.showModal();
+  if(!id&&it.kode)kenaliBarcode(it.kode);
 }
 function hitungBeli(){
   const isi=+$('f_isi').value, bd=+$('f_beliDus').value;

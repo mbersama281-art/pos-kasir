@@ -1,6 +1,6 @@
 // Service worker: bikin aplikasi bisa diinstall & halaman tetap terbuka saat sinyal putus.
 // Data (/api) TIDAK pernah disimpan di cache: selalu ambil langsung dari server.
-const CACHE = 'maju-bersama-v1';
+const CACHE = 'warungku-v2';
 const FILES = ['/', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', e => {

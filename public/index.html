@@ -8,7 +8,7 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Maju Bersama">
+<meta name="apple-mobile-web-app-title" content="Warungku">
 <title>Maju Bersama</title>
 <style>
 :root{--navy:#0b5d3b;--blue:#15803d;--soft:#dcf3e4;--bg:#f2f8f4;--line:#dbe8df;--ink:#0f2a1c;--muted:#5f7a69}
@@ -135,7 +135,7 @@ dialog::backdrop{background:#0008}
   <div id="lPass2" class="hide"><label>Ulangi password<input id="l_pass2" type="password" onkeydown="if(event.key==='Enter')submitLogin()"></label></div>
   <button id="lBtn" style="width:100%;margin-top:14px" onclick="submitLogin()">Masuk</button>
   <p id="lLinks" style="margin:12px 0 0;font-size:14px;line-height:1.8"><a href="#" id="lToWarung" onclick="showLogin('warung');return false">Belum punya akun? Daftarkan warung Anda</a><br><a href="#" id="lToDaftar" onclick="showLogin('daftar');return false">Karyawan? Gabung ke warung pakai kode</a></p>
-  <button type="button" class="alt instBtn hide" style="width:100%;margin-top:12px" onclick="installApp()">📲 Install aplikasi di HP/komputer ini</button>
+  <button type="button" class="alt instBtn hide" style="width:100%;margin-top:12px" onclick="installApp()">📲 Install aplikasi Warungku</button>
   <p style="margin:12px 0 0;font-size:14px"><a href="#" id="lToMasuk" class="hide" onclick="showLogin('login');return false">Sudah punya akun? Masuk</a></p>
   <p id="lWarn" class="hide" style="background:#fff4e5;color:#8a4b00;border-radius:10px;padding:8px 10px;font-size:13px;margin:10px 0 0">⚠️ Data belum tersimpan permanen: akun dan data akan hilang setiap kali aplikasi di-update. Pasang Volume di Railway (mount path /data).</p>
   <p id="lMsg" style="color:#b42318;font-size:14px;min-height:20px;margin:8px 0 0"></p>
@@ -193,8 +193,8 @@ dialog::backdrop{background:#0008}
       <div class="row" style="gap:8px;margin-top:10px;justify-content:flex-start;flex-wrap:wrap"><button class="sm alt" onclick="salinToken()">Salin token</button><button class="sm alt" onclick="tokenBaru()">Buat token baru</button><button class="sm" onclick="tesNotif()">Tes notifikasi</button></div>
       <p class="muted">Data yang diterima: {"nominal":10000,"pengirim":"Budi","ref":"ABC123"}</p></div>
     <div class="card adm"><b>Cadangan data</b><p class="muted">Unduh semua data stok ke sebuah file.</p><button class="alt" onclick="backup()">Unduh Cadangan</button></div>
-    <div class="card instCard hide"><b>📲 Aplikasi di HP/komputer</b>
-      <p class="muted">Install supaya Maju Bersama muncul sebagai ikon di layar HP atau komputer dan terbuka layar penuh seperti aplikasi biasa. Data tetap tersimpan di server, jadi tetap perlu internet.</p>
+    <div class="card instCard hide"><b>📲 Aplikasi Warungku</b>
+      <p class="muted">Install supaya aplikasi <b>Warungku</b> muncul sebagai ikon di layar HP atau komputer dan terbuka layar penuh seperti aplikasi biasa. Data tetap tersimpan di server, jadi tetap perlu internet.</p>
       <button onclick="installApp()">Install aplikasi</button></div>
     <div class="card"><b>Akun saya</b><div class="muted" id="meInfo"></div>
       <label>Password lama<input id="pw_lama" type="password"></label><label>Password baru (min. 6 karakter)<input id="pw_baru" type="password"></label>
@@ -1206,7 +1206,7 @@ function tampilInstall(){
   document.querySelectorAll('.instBtn,.instCard').forEach(el=>el.classList.toggle('hide',!tampil));
 }
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();promptInstall=e;tampilInstall()});
-window.addEventListener('appinstalled',()=>{promptInstall=null;tampilInstall();toast('Aplikasi terinstall ✅ Cek ikon Maju Bersama di layar HP/komputer')});
+window.addEventListener('appinstalled',()=>{promptInstall=null;tampilInstall();toast('Aplikasi terinstall ✅ Cek ikon Warungku di layar HP/komputer')});
 async function installApp(){
   if(promptInstall){
     promptInstall.prompt();

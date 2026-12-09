@@ -328,6 +328,8 @@ dialog::backdrop{background:#0008}
 
 <dialog id="dlg">
   <b id="dlgTitle">Barang</b>
+  <label>Cari kategori / merek<input id="f_cariKM" autocomplete="off" placeholder="🔍 ketik mis. sampoerna, aqua, mie…" oninput="cariKM()"></label>
+  <div id="f_hasilKM" style="display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 8px"></div>
   <label>Kategori<select id="f_kategori" onchange="if(this.value==='__baru')kategoriBaruForm();else{this.dataset.lama=this.value;isiSaranMerek();aturRokok()}"></select></label>
   <label>Merek<select id="f_merek" onchange="pilihMerek()"></select></label>
   <label>Nama barang<input id="f_nama" list="saranMerek" autocomplete="off" placeholder="pilih merek di atas, lalu tambah ukuran/rasa (mis. Goreng 85g)" onchange="tebakKategori()"></label><datalist id="saranMerek"></datalist>
@@ -518,6 +520,20 @@ function isiSaranMerek(){
   const n=$('f_nama').value.trim().toLowerCase(),o=[...$('f_merek').options].find(o=>o.value.includes('|')&&n&&(n===o.text.toLowerCase()||n.startsWith(o.text.toLowerCase()+' ')));
   $('f_merek').value=o?o.value:'';
 }
+// Pencarian kategori & merek di form barang, biar tidak perlu scroll daftar panjang
+function cariKM(){
+  const q=$('f_cariKM').value.trim().toLowerCase(),box=$('f_hasilKM');
+  if(!q){box.innerHTML='';return}
+  const btn=(lbl,on,alt)=>`<button type="button" class="sm ${alt?'alt':''}" style="padding:4px 10px;font-weight:600" onclick="${on}">${lbl}</button>`;
+  const kat=kats.filter(k=>k.nama.toLowerCase().includes(q)).slice(0,6).map(k=>btn('🗂️ '+esc(k.nama),`pilihHasilKM(${JSON.stringify(k.nama).replace(/"/g,'&quot;')},'')`));
+  const mer=[];for(const k of kats)for(const m of (k.merek||[]))if(m.toLowerCase().includes(q)&&mer.length<15)mer.push(btn(esc(m)+' <span style="font-weight:400;opacity:.7">· '+esc(k.nama)+'</span>',`pilihHasilKM(${JSON.stringify(k.nama).replace(/"/g,'&quot;')},${JSON.stringify(m).replace(/"/g,'&quot;')})`,1));
+  box.innerHTML=kat.concat(mer).join('')||`<span class="muted">Tidak ketemu. Pilih kategori di bawah lalu tulis nama barangnya sendiri.</span>`;
+}
+function pilihHasilKM(kat,m){
+  const sel=$('f_kategori');sel.value=kat;sel.dataset.lama=kat;isiSaranMerek();aturRokok();
+  if(m){$('f_merek').value=kat+'|'+m;pilihMerek()}
+  $('f_cariKM').value='';$('f_hasilKM').innerHTML='';
+}
 function pilihMerek(){
   const v=$('f_merek').value,nm=$('f_nama');
   if(v==='__tulis'){$('f_merek').value='';nm.focus();toast('Tulis nama barangnya langsung di kolom Nama barang');return}
@@ -677,7 +693,7 @@ function namaWarung(){return getProfil().warung||localStorage.namaWarung||'Maju 
 function applyNama(){
   const P=getProfil();
   document.querySelectorAll('.nmw').forEach(e=>e.textContent=namaWarung());
-  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v32';
+  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v33';
   document.title=namaWarung();
 }
 function renderProfil(){
@@ -1064,7 +1080,7 @@ function stokTxt(i){
 }
 
 function openForm(id, pre){
-  editId = id||null;
+  editId = id||null; $('f_cariKM').value='';$('f_hasilKM').innerHTML='';
   const it = id ? items.find(i=>i.id===id) : (pre||{});
   $('dlgTitle').textContent = id?'Edit barang':'Tambah barang';
   const set=(k,v)=>$('f_'+k).value=v==null||v===0?'':v;

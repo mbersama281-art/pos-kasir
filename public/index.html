@@ -117,7 +117,6 @@ dialog::backdrop{background:#0008}
 .big{font-size:22px;font-weight:800}
 .hide{display:none}
 #toast{position:fixed;top:20px;left:50%;transform:translateX(-50%);background:#0f1b3d;color:#fff;padding:10px 16px;border-radius:10px;z-index:99;display:none;max-width:90%}
-.scanbtn{display:block;text-align:center;padding:22px;font-size:18px}
 @media(max-width:900px){
   body{padding:10px}.burger{display:inline-block}
   .wrap{grid-template-columns:1fr}
@@ -248,8 +247,6 @@ dialog::backdrop{background:#0008}
       <div class="row" style="gap:8px;margin-top:10px;justify-content:flex-start;flex-wrap:wrap"><button class="sm alt" onclick="salinLink()">Salin link</button><button class="sm alt" onclick="kodeAcak()">Kode acak</button><button class="sm" onclick="simpanKodeDaftar()">Simpan kode</button></div></div>
     <p class="muted">Pemilik: semua fitur. Admin: semua kecuali Pengguna. Kasir: hanya Kasir, Penjualan, dan ganti password sendiri.</p><div id="userList"></div></section>
 
-  <section id="tab-soon" class="hide"><h2 class="ptitle" id="soonTitle"></h2><div class="card"><p>🚧 Fitur ini sedang disiapkan.</p><button class="alt" onclick="toggleSheet()">Buka Menu</button></div></section>
-
   <section id="tab-pesanan" class="hide">
     <div class="row" style="margin-bottom:10px"><b>Pesanan ke gudang</b><button class="sm" onclick="openOrd()">+ Pesanan</button></div>
     <div id="ordList"></div>
@@ -284,18 +281,6 @@ dialog::backdrop{background:#0008}
     <div class="row" style="margin:10px 0"><span class="muted" id="ringkas"></span>
       <span><button class="sm alt" onclick="tab('gudang')">Barang Masuk</button> <button class="sm alt" onclick="tab('kategori')">🗂️ Kategori</button> <button class="sm alt" onclick="tab('opname')">📝 Opname</button> <button class="sm" onclick="openForm()">+ Barang</button></span></div>
     <div id="list"></div>
-  </section>
-
-  <section id="tab-scan" class="hide"><h2 class="ptitle">Scan Foto Barang</h2>
-    <div class="card">
-      <b>Scan barang pakai foto</b>
-      <p class="muted">Foto barangnya (bungkus/kemasan), AI akan menebak nama barangnya. Kamu tinggal cek lalu simpan.</p>
-      <label class="btn scanbtn">📷 Ambil Foto
-        <input type="file" accept="image/*" capture="environment" class="hide" onchange="scanFoto(this)">
-      </label>
-      <p id="scanStatus" class="muted"></p>
-    </div>
-    <div id="scanHasil"></div>
   </section>
 
   <section id="tab-lap" class="hide"><h2 class="ptitle">Laporan Penjualan</h2>
@@ -454,28 +439,25 @@ const PAGES=[
 {g:'Utama',k:'kasir',n:'Kasir',i:'🛒',w:'scan barcode jual',s:'kasir'},
 {g:'Utama',k:'penjualan',n:'Penjualan',i:'🧾',w:'riwayat jual',s:'penjualan'},
 {g:'Utama',k:'riwayat',n:'Riwayat Transaksi',i:'🕘',w:'semua transaksi masuk keluar',s:'riwayat'},
-{g:'Inventaris',k:'produk',n:'Produk',i:'📦',w:'barang master',s:'stok'},
+{g:'Inventaris',k:'produk',n:'Produk & Stok',i:'📦',w:'barang master stok gudang foto kemasan scan',s:'stok'},
 {g:'Inventaris',k:'kategori',n:'Kategori',i:'🗂️',w:'jenis barang',s:'kategori'},
-{g:'Inventaris',k:'stok',n:'Stok Barang',i:'🏬',w:'gudang warung stok',s:'stok'},
 {g:'Inventaris',k:'pembelian',n:'Pembelian',i:'🚚',w:'pesanan gudang belanja kulakan',s:'pesanan'},
 {g:'Inventaris',k:'supplier',n:'Supplier',i:'📇',w:'gudang pemasok',s:'kontak'},
 {g:'Inventaris',k:'gudang',n:'Barang Masuk',i:'🏭',w:'scan barcode barang masuk belanja pindah gudang',s:'kasir'},
 {g:'Inventaris',k:'opname',n:'Stok Opname',i:'📝',w:'hitung stok fisik cek stok cocokkan',s:'opname'},
-{g:'Inventaris',k:'scan',n:'Scan Foto',i:'📷',w:'kamera foto ai',s:'scan'},
 {g:'Manajemen',k:'pelanggan',n:'Pelanggan',i:'👥',w:'customer',s:'kontak'},
 {g:'Manajemen',k:'tutupkasir',n:'Tutup Kasir',i:'🔒',w:'tutup kasir laci uang setoran shift hitung uang',s:'tutup'},
 {g:'Manajemen',k:'keuangan',n:'Keuangan',i:'👛',w:'uang pengeluaran arus kas',s:'keuangan'},
 {g:'Manajemen',k:'hutang',n:'Kasbon Pelanggan',i:'📒',w:'kasbon utang hutang piutang bon',s:'kasbon'},
 {g:'Manajemen',k:'lap',n:'Laporan',i:'📈',w:'untung omzet penjualan',s:'lap'},
-{g:'Manajemen',k:'karyawan',n:'Karyawan',i:'👔',w:'pegawai',soon:1},
 {g:'Sistem',k:'pengaturan',n:'Pengaturan',i:'⚙️',w:'nama warung cadangan profil keluar',s:'pengaturan'},
 {g:'Sistem',k:'aktivitas',n:'Riwayat Aktivitas',i:'📋',w:'log audit catatan perubahan',s:'aktivitas'},
 {g:'Sistem',k:'pengguna',n:'Pengguna',i:'🔐',w:'akun login kasir admin pemilik password',s:'pengguna'}];
-const SECS=['tutup','opname','kasbon','beranda','stok','kasir','pesanan','scan','lap','penjualan','riwayat','kontak','pengaturan','soon','kategori','keuangan','aktivitas','pengguna'];
+const SECS=['tutup','opname','kasbon','beranda','stok','kasir','pesanan','lap','penjualan','riwayat','kontak','pengaturan','kategori','keuangan','aktivitas','pengguna'];
 let kJenis='pelanggan', curK='beranda';
 function tab(k){
   const p=PAGES.find(x=>x.k===k)||{s:k};
-  let sec=p.soon?'soon':p.s;
+  let sec=p.s;
   if(!SECS.includes(sec)) sec='beranda';
   if(!canSec(sec)||(k==='gudang'&&ME&&ME.role==='kasir')){toast('Tidak ada akses');return}
   curK=k; closeSheet();
@@ -484,7 +466,6 @@ function tab(k){
   document.querySelectorAll('.hnav button').forEach(b=>b.classList.toggle('on',b.dataset.t===navSec));
   if(sec!=='kasir') stopCam();
   if(typeof stopCariCam==='function') stopCariCam();
-  if(p.soon) $('soonTitle').textContent=p.n.replace('&amp;','&');
   if(sec==='kasir'){gantiMode(k==='gudang'?'in':'out');loadKasir()}
   if(sec==='lap') loadLap();
   if(sec==='beranda') loadBeranda();
@@ -503,7 +484,7 @@ function tab(k){
   window.scrollTo(0,0);
 }
 function renderSheet(){
-  $('sheet').innerHTML=[...new Set(PAGES.filter(bolehHal).map(p=>p.g))].map(g=>`<h4>${g}</h4><div class="sg">${PAGES.filter(bolehHal).filter(p=>p.g===g).map(p=>`<button class="si ${p.k===curK?'on':''}" onclick="tab('${p.k}')"><span>${p.i}</span><div>${p.n}${p.soon?' <small>segera</small>':''}</div></button>`).join('')}</div>`).join('');
+  $('sheet').innerHTML=[...new Set(PAGES.filter(bolehHal).map(p=>p.g))].map(g=>`<h4>${g}</h4><div class="sg">${PAGES.filter(bolehHal).filter(p=>p.g===g).map(p=>`<button class="si ${p.k===curK?'on':''}" onclick="tab('${p.k}')"><span>${p.i}</span><div>${p.n}</div></button>`).join('')}</div>`).join('');
 }
 function toggleSheet(){const s=$('sheet');if(s.classList.contains('open')){s.classList.remove('open')}else{renderSheet();s.classList.add('open')}}
 function closeSheet(){$('sheet').classList.remove('open')}
@@ -749,7 +730,7 @@ function canSec(sec){
   if(ME.role==='admin') return sec!=='pengguna';
   return ['kasir','penjualan','pengaturan','kasbon','tutup'].includes(sec);
 }
-function bolehHal(p){return canSec(p.soon?'soon':p.s)&&!(ME&&ME.role==='kasir'&&p.k==='gudang')}
+function bolehHal(p){return canSec(p.s)&&!(ME&&ME.role==='kasir'&&p.k==='gudang')}
 function applyRole(){
   document.body.classList.toggle('kasir',!!ME&&ME.role==='kasir');document.body.classList.toggle('pemilik',!!ME&&ME.role==='pemilik');
   document.querySelectorAll('.hnav button[data-t]').forEach(b=>b.style.display=canSec(b.dataset.t)?'':'none');
@@ -851,7 +832,7 @@ function namaWarung(){return getProfil().warung||localStorage.namaWarung||'Maju 
 function applyNama(){
   const P=getProfil();
   document.querySelectorAll('.nmw').forEach(e=>e.textContent=namaWarung());
-  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v39';
+  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v40';
   document.title=namaWarung();
 }
 function renderProfil(){
@@ -927,12 +908,12 @@ async function loadBeranda(){
     const s7={omzet:r.harian.reduce((a,d)=>a+d.omzet,0),untung:r.harian.reduce((a,d)=>a+d.untung,0)},bi=r.bulanIni||{omzet:0,untung:0};
     items=it;
     const low=it.filter(i=>i.stok<=i.min), baru=od.filter(o=>o.status==='baru'&&o.gudang);
-    const lastB=+localStorage.lastBackup||0, stale=Date.now()-lastB>7*864e5;
+    const lastB=+localStorage.lastBackup||0, stale=ME&&ME.role==='pemilik'&&Date.now()-lastB>7*864e5;
     const max=Math.max(1,...r.harian.map(d=>d.omzet));
     const hari=d=>new Date(d+'T00:00:00Z').toLocaleDateString('id-ID',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'});
     $('beranda').innerHTML=`
       <h2 class="ptitle">Dashboard Stok &amp; Penjualan</h2>
-      ${stale?`<div class="alert"><span><b>${lastB?'Cadangan sudah lama.':'Data belum pernah dicadangkan.'}</b> Unduh cadangan supaya data aman kalau server bermasalah.</span><button class="alt" onclick="backup()">Unduh Cadangan</button></div>`:''}
+      ${stale?`<div class="alert"><span><b>${lastB?'Sudah seminggu lebih belum unduh cadangan.':'Belum pernah unduh cadangan di HP ini.'}</b> Server sudah menyimpan cadangan harian, tapi simpan juga salinan di HP supaya data aman kalau server bermasalah.</span><button class="alt" onclick="backup()">Unduh Cadangan</button></div>`:''}
       <div class="card hero"><div class="muted">Total nilai stok (harga modal)</div><div class="big" style="font-size:32px">${rp(r.nilaiStok)}</div></div>
       <h3>Hari ini</h3>
       <div class="stats">
@@ -955,7 +936,7 @@ async function loadBeranda(){
 
 let kMode='out', cart=ambilCart('out'), cam=null, camTimer=null, lastCode='', lastT=0, pendingCode='';
 async function loadKasir(){
-  try{items=await api('/api/items');simpanItemsHp()}
+  try{items=await api('/api/items');simpanItemsHp();const n=cart.length;cart=cart.filter(l=>items.some(i=>i.id===l.itemId));if(cart.length<n)toast('Barang yang sudah dihapus dikeluarkan dari keranjang')}
   catch(e){if(e.offline&&localStorage.itemsHp){items=JSON.parse(localStorage.itemsHp);kurangiStokAntrian()}else toast(e.message)}
   renderKasir();
   setTimeout(()=>$('kcode').focus(),150);
@@ -1065,7 +1046,7 @@ function gantiUnitCart(idx,unit){
 }
 function renderKasir(){
   const gud=kMode!=='out';
-  $('kTitle').innerHTML=gud?'<button class="sm alt" style="margin-right:8px" onclick="tab(\'stok\')">← Produk</button>Barang Masuk (stok bertambah)':'Kasir Scan';
+  $('kTitle').innerHTML=gud?'<button class="sm alt" style="margin-right:8px" onclick="tab(\'produk\')">← Produk</button>Barang Masuk (stok bertambah)':'Kasir Scan';
   $('bayarBox').classList.toggle('hide',gud);
   $('bTunai').className=bayar==='tunai'?'':'alt'; $('bQris').className=bayar==='qris'?'':'alt'; $('bKasbon').className=bayar==='kasbon'?'':'alt';
   $('kasbonBox').classList.toggle('hide',bayar!=='kasbon');
@@ -1135,7 +1116,7 @@ function simpanOffline(lines){
   const body={type:'out',lines,kunci:cartKunci,bayar,diterima:+$('kTerima').value||0,offline:true,waktu:Date.now(),...(bayar==='kasbon'?{pelangganNama:$('kPelanggan').value.trim()}:{})};
   const sl=lines.map(l=>{const it=items.find(i=>i.id===l.itemId)||{};return{itemId:l.itemId,nama:it.nama||'',unit:l.unit,satuan:it.satuan||'',besar:BS(it),qty:l.qty,harga:hargaUnit(it,l.unit,l.qty)}});
   const subtotal=sl.reduce((a,l)=>a+l.harga*l.qty,0),diskon=Math.min(diskonKasir(),subtotal),total=subtotal-diskon;if(diskon)body.diskon=diskon;
-  simpanAntrian('antrian',ambilAntrian('antrian').concat([{body,token:localStorage.token||'',total,ringkas:sl.map(l=>l.qty+' '+l.nama).join(', ')}]));
+  simpanAntrian('antrian',ambilAntrian('antrian').concat([{body,token:localStorage.token||'',warung:ME?ME.warung:'',total,ringkas:sl.map(l=>l.qty+' '+l.nama).join(', ')}]));
   lines.forEach(l=>{const it=items.find(i=>i.id===l.itemId);if(it)it.stok-=l.unit==='dus'?l.qty*(it.isi||0):l.qty});
   cart=[];cartKunci='';$('kTerima').value='';$('kPelanggan').value='';$('kDiskon').value='';renderKasir();
   tampilStruk({id:body.kunci,t:body.waktu,bayar,pelanggan:body.pelangganNama,total,...(diskon?{subtotal,diskon}:{}),diterima:body.diterima,kasir:ME?ME.nama:'',lines:sl},'📴 Tersimpan di HP (offline). Terkirim otomatis saat internet kembali.');
@@ -1147,7 +1128,13 @@ async function kirimAntrian(){
   try{
     while(q.length){
       const a=q[0];let r;
-      try{r=await fetch('/api/checkout',{method:'POST',headers:{'content-type':'application/json','x-token':a.token},body:JSON.stringify(a.body)})}catch(e){break}
+      const kirim=tok=>fetch('/api/checkout',{method:'POST',headers:{'content-type':'application/json','x-token':tok},body:JSON.stringify(a.body)});
+      try{
+        r=await kirim(a.token);
+        // Token lama tidak berlaku (mis. habis ganti password / masuk ulang): pakai akun yang sedang masuk kalau warungnya sama
+        if(r.status===401&&ME&&localStorage.token&&localStorage.token!==a.token&&(ME.warung||'')===(a.warung||'')){a.token=localStorage.token;r=await kirim(a.token)}
+        if(r.status===401){if(a.token===localStorage.token&&ME){ME=null;showLogin('login');$('lMsg').textContent='Silakan masuk lagi supaya penjualan offline bisa terkirim.'}break} // tunggu sampai masuk lagi, jangan dibuang
+      }catch(e){break}
       if(r.ok)terkirim++;
       else{const j=await r.json().catch(()=>({}));a.error=j.error||('Ditolak server ('+r.status+')');simpanAntrian('antrianGagal',ambilAntrian('antrianGagal').concat([a]))}
       q=ambilAntrian('antrian').filter(x=>x.body.kunci!==a.body.kunci);simpanAntrian('antrian',q);
@@ -1336,7 +1323,12 @@ async function gerak(id,type){
   const m=String(q).trim().match(/^(\d+(?:[.,]\d+)?)\s*([a-z]+)?$/i);
   if(m&&m[2]&&!['d','dus',BS(it)[0],BS(it)].includes(m[2].toLowerCase())){toast('Format salah');return}
   if(!m){toast('Format salah');return}
-  try{ await api('/api/items/'+id+'/move','POST',{type,qty:m[1].replace(',','.'),unit:m[2]?'dus':'satuan'}); toast(type==='out'?'Tercatat terjual ✅':'Stok bertambah ✅'); load(); }
+  const qty=m[1].replace(',','.'),unit=m[2]?'dus':'satuan';
+  try{
+    // Jual cepat dicatat sebagai penjualan tunai biasa (ada struk, masuk Penjualan, laporan tunai, dan Tutup Kasir)
+    if(type==='out'){const r=await api('/api/checkout','POST',{type:'out',bayar:'tunai',lines:[{itemId:id,unit,qty}],kunci:kunciBaru()});toast('Terjual ✅ Struk '+noStruk(r.sale)+' · '+rp(r.total)+' (tunai)')}
+    else{await api('/api/items/'+id+'/move','POST',{type,qty,unit});toast('Stok bertambah ✅')}
+    load(); }
   catch(e){toast(e.message)}
 }
 // Nama kemasan besar per barang (dus, slop, pak, ...). Data lama tanpa isian = dus.
@@ -1450,30 +1442,6 @@ function resize(file,max=1024){
   });
 }
 
-async function scanFoto(inp){
-  const f = inp.files[0]; if(!f) return;
-  $('scanStatus').textContent='⏳ AI lagi mengenali barang...'; $('scanHasil').innerHTML='';
-  try{
-    const image = await resize(f);
-    const r = await api('/api/scan','POST',{image});
-    $('scanStatus').textContent='';
-    if(!r.nama){ $('scanHasil').innerHTML='<div class="card">Barang tidak dikenali. Coba foto lebih dekat dan terang.</div>'; return; }
-    window._scan = r;
-    $('scanHasil').innerHTML = `<div class="card">
-      <div class="muted">Terdeteksi (keyakinan: ${esc(r.yakin||'-')})</div>
-      <div class="big">${esc(r.nama)}</div>
-      ${r.match?`<p>✅ Sudah ada di stok: <b>${esc(r.match.nama)}</b> (sisa ${r.match.stok} ${esc(r.match.satuan)})</p>
-        <button onclick="gerak('${r.match.id}','in')">+ Tambah stok</button>
-        <button class="alt" onclick="gerak('${r.match.id}','out')">− Jual</button>`
-      :`<p class="muted">Belum ada di stok.</p><button onclick="barangBaru()">+ Simpan sebagai barang baru</button>`}
-    </div>`;
-  }catch(e){ $('scanStatus').textContent=''; toast(e.message); }
-  inp.value='';
-}
-function barangBaru(){
-  const r=window._scan; tab('stok');
-  openForm(null,{nama:r.nama,satuan:r.satuan||'pcs'});
-}
 
 const NAMA_BLN=['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
 let lapMode='bulan',lapTahun=new Date().getFullYear(),lapBulan=new Date().getMonth()+1,lapData=null;

@@ -244,7 +244,8 @@ dialog::backdrop{background:#0008}
   </section>
 
   <section id="tab-stok" class="hide"><h2 class="ptitle">Produk &amp; Stok</h2>
-    <input id="cari" placeholder="🔍 Cari barang..." oninput="renderStok()">
+    <div style="display:flex;gap:6px"><input id="cari" placeholder="🔍 Cari nama barang atau scan barcode..." oninput="renderStok()" onkeyup="if(event.key==='Enter')enterCariStok()" style="flex:1;min-width:0"><button class="sm alt" style="margin:0" onclick="scanCariStok()" title="Scan barcode pakai kamera">📷</button></div>
+    <video id="cariVideo" class="hide" playsinline muted style="width:100%;max-height:40vh;object-fit:cover;border-radius:10px;margin-top:8px"></video>
     <div class="row" style="margin:10px 0"><span class="muted" id="ringkas"></span>
       <span><button class="sm alt" onclick="tab('gudang')">📷 Barang Masuk</button> <button class="sm alt" onclick="tab('kategori')">🗂️ Kategori</button> <button class="sm" onclick="openForm()">+ Barang</button></span></div>
     <div id="list"></div>
@@ -426,8 +427,10 @@ function tab(k){
   if(!canSec(sec)||(k==='gudang'&&ME&&ME.role==='kasir')){toast('Tidak ada akses');return}
   curK=k; closeSheet();
   SECS.forEach(x=>$('tab-'+x).classList.toggle('hide',x!==sec));
-  document.querySelectorAll('.hnav button').forEach(b=>b.classList.toggle('on',b.dataset.t===sec));
+  const navSec=k==='gudang'?'stok':sec; // Barang Masuk bagian dari Produk, bukan Kasir
+  document.querySelectorAll('.hnav button').forEach(b=>b.classList.toggle('on',b.dataset.t===navSec));
   if(sec!=='kasir') stopCam();
+  if(typeof stopCariCam==='function') stopCariCam();
   if(p.soon) $('soonTitle').textContent=p.n.replace('&amp;','&');
   if(sec==='kasir'){const m=k==='gudang'?'in':'out';if(m!==kMode)cart=[];kMode=m;loadKasir()}
   if(sec==='lap') loadLap();
@@ -693,7 +696,7 @@ function namaWarung(){return getProfil().warung||localStorage.namaWarung||'Maju 
 function applyNama(){
   const P=getProfil();
   document.querySelectorAll('.nmw').forEach(e=>e.textContent=namaWarung());
-  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v33';
+  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v34';
   document.title=namaWarung();
 }
 function renderProfil(){
@@ -875,7 +878,7 @@ function gantiUnitCart(idx,unit){
 }
 function renderKasir(){
   const gud=kMode!=='out';
-  $('kTitle').textContent=gud?'Barang Masuk':'Kasir Scan';
+  $('kTitle').innerHTML=gud?'<button class="sm alt" style="margin-right:8px" onclick="tab(\'stok\')">← Produk</button>Barang Masuk (stok bertambah)':'Kasir Scan';
   $('bayarBox').classList.toggle('hide',gud);
   $('bTunai').className=bayar==='tunai'?'':'alt'; $('bQris').className=bayar==='qris'?'':'alt';
   $('tunaiBox').classList.toggle('hide',bayar!=='tunai');
@@ -1016,7 +1019,8 @@ async function load(){
 
 function renderStok(){
   const q = $('cari').value.toLowerCase();
-  const list = items.filter(i=>(i.nama+' '+(i.kategori||'')).toLowerCase().includes(q));
+  const kodeQ=bentukBarcode(q)?nb(q):'';
+  const list = items.filter(i=>(i.nama+' '+(i.kategori||'')).toLowerCase().includes(q)||(kodeQ&&[i.kode,i.kodeDus].some(k=>k&&nb(k)===kodeQ)));
   const low = items.filter(i=>i.stok<=i.min).length;
   $('ringkas').textContent = items.length+' barang'+(low?' • ⚠️ '+low+' hampir habis':'');
   $('list').innerHTML = list.map(i=>`
@@ -1072,6 +1076,26 @@ function gantiBesar(){
   $('f_isiCepat').innerHTML=(ISI_CEPAT[b]||[]).map(n=>`<button type="button" class="sm alt" style="padding:4px 10px" onclick="$('f_isi').value=${n};hitungBeli()">${n}</button>`).join('');
   hitungBeli();
 }
+// Scan / ketik barcode di pencarian Produk: tampilkan barangnya di sini (tidak pindah ke Kasir).
+// Kalau belum terdaftar, tawarkan tambah barang dengan barcode sudah terisi.
+async function enterCariStok(){
+  const q=$('cari').value.trim();if(!bentukBarcode(q))return;
+  if(cariKode(items,q)){renderStok();return}
+  if(ME&&ME.role==='kasir'){toast('Barcode '+q+' belum terdaftar.');return}
+  if(await konfirmasi('Barcode '+q+' belum terdaftar. Tambah barang baru dengan barcode ini?',{judul:'Barang belum ada',ok:'Tambah barang'})){$('cari').value='';renderStok();openForm(null,{kode:q})}
+}
+let cariCam=null,cariTimer=null;
+async function scanCariStok(){
+  if(cariCam){stopCariCam();return}
+  if(!('BarcodeDetector' in window)){$('cari').focus();toast('Kamera scan belum didukung di browser ini. Klik kolom cari lalu pakai alat scan, atau ketik barcodenya.');return}
+  try{
+    cariCam=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});
+    const v=$('cariVideo');v.srcObject=cariCam;v.classList.remove('hide');await v.play();
+    const det=new BarcodeDetector();
+    cariTimer=setInterval(async()=>{try{const r=await det.detect(v);if(r[0]&&r[0].rawValue){$('cari').value=r[0].rawValue.trim();stopCariCam();renderStok();enterCariStok()}}catch(e){}},300);
+  }catch(e){stopCariCam();toast('Kamera tidak bisa dibuka: '+e.message)}
+}
+function stopCariCam(){if(cariTimer){clearInterval(cariTimer);cariTimer=null}if(cariCam){cariCam.getTracks().forEach(t=>t.stop());cariCam=null}const v=$('cariVideo');if(v)v.classList.add('hide')}
 function stokTxt(i){
   const st=+i.stok||0;
   if(!(i.isi>0)||st<i.isi) return st+' '+i.satuan;

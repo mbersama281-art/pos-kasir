@@ -362,15 +362,15 @@ function restore(x){x.s.forEach(([id,st])=>{const i=T().items.find(z=>z.id===id)
 function catatStok(req,res,aksi,detail){audit(T(),aksi,detail,req.user?req.user.nama:'');res.locals.sudahDicatat=true}
 const rincian=(lines)=>lines.map(l=>{const it=T().items.find(i=>i.id===l.itemId)||{};return l.qty+' '+(l.unit==='dus'?(l.besar||it.besar||'dus'):(it.satuan||l.satuan||''))+' '+(it.nama||l.nama||'')+(it.id?' (stok jadi '+it.stok+')':'')}).join(', ');
 // Stok cuma satu, disimpan dalam satuan kecil. Jual/masuk per dus = isi x satuan.
-function applyMove(type,it,unit,qty,saleId){
+function applyMove(type,it,unit,qty,saleId,t,bolehMinus){
   if(unit==='dus'&&!(it.isi>0)) throw new Error(it.nama+': isi per '+(it.besar||'dus')+' belum diisi');
   const base=unit==='dus'?qty*it.isi:qty;
   if(type==='out'){
-    if(base>it.stok) throw new Error('Stok '+it.nama+' kurang (sisa '+it.stok+' '+it.satuan+')');
+    if(base>it.stok&&!bolehMinus) throw new Error('Stok '+it.nama+' kurang (sisa '+it.stok+' '+it.satuan+')');
     it.stok-=base;
   } else it.stok+=base;
   const jual=unit==='dus'?(it.jualDus||it.jual*it.isi)/it.isi:it.jual;
-  T().tx.push({id:uid(),t:Date.now(),itemId:it.id,nama:it.nama,type,qty:base,jual,beli:it.beli,...(saleId?{saleId}:{})});
+  T().tx.push({id:uid(),t:t||Date.now(),itemId:it.id,nama:it.nama,type,qty:base,jual,beli:it.beli,...(saleId?{saleId}:{})});
 }
 app.post('/api/items/:id/move',(req,res)=>{
   const it=T().items.find(i=>i.id===req.params.id);
@@ -398,21 +398,24 @@ app.post('/api/checkout',(req,res)=>{
     if(!it) return res.status(400).json({error:'Ada barang yang sudah dihapus'});
     if(l.unit==='dus'&&!(it.isi>0)) return res.status(400).json({error:it.nama+': isi per '+(it.besar||'dus')+' belum diisi'});
   }
+  // Penjualan yang tersimpan di HP saat internet putus: barangnya sudah terjual, jadi tetap dicatat (stok boleh minus, nanti dicek lewat stok opname)
+  // dan memakai jam transaksi aslinya (maks. 7 hari ke belakang).
+  const offline=type==='out'&&!!req.body.offline, w=+req.body.waktu, waktu=offline&&w>Date.now()-7*864e5&&w<=Date.now()?w:Date.now();
   const sn=snap(), saleId=type==='out'?uid():'';
-  try{ for(const l of lines) applyMove(type,T().items.find(i=>i.id===l.itemId),l.unit,l.qty,saleId); }
+  try{ for(const l of lines) applyMove(type,T().items.find(i=>i.id===l.itemId),l.unit,l.qty,saleId,waktu,offline); }
   catch(e){ restore(sn); return res.status(400).json({error:e.message}); }
   let total=0; const bayar=req.body.bayar==='qris'?'qris':'tunai';
   if(type==='out'){
     const sl=lines.map(l=>{const it=T().items.find(i=>i.id===l.itemId);const harga=l.unit==='dus'?(it.jualDus||it.jual*it.isi):it.jual;total+=harga*l.qty;return{itemId:it.id,nama:it.nama,unit:l.unit,satuan:it.satuan,besar:it.besar||'dus',qty:l.qty,base:l.unit==='dus'?l.qty*it.isi:l.qty,harga}});
     const no=T().sales.reduce((m,x)=>Math.max(m,x.no||0),0)+1;
-    const sale={id:saleId,no,t:Date.now(),...(kunci?{kunci}:{}),bayar,total,diterima:+req.body.diterima||0,kasir:req.user?req.user.nama:'',lines:sl};
+    const sale={id:saleId,no,t:waktu,...(kunci?{kunci}:{}),...(offline?{offline:true}:{}),bayar,total,diterima:+req.body.diterima||0,kasir:req.user?req.user.nama:'',lines:sl};
     // QRIS: cocokkan otomatis dengan pembayaran masuk (nominal sama, 30 menit terakhir, bukan simulasi)
     if(bayar==='qris'){const q=T().qris.find(x=>!x.matched&&!x.simulasi&&x.nominal===total&&Date.now()-x.t<30*60e3);if(q){q.matched=true;q.saleId=sale.id;sale.qrisId=q.id;}}
     T().sales.push(sale);
   }
   const sale=type==='out'?T().sales[T().sales.length-1]:null;
   if(type==='in'&&kunci){T().masukKunci=(T().masukKunci||[]).concat(kunci).slice(-200);}
-  catatStok(req,res,type==='in'?'Barang masuk':'Penjualan',(sale?'Struk #'+sale.no+' · Rp '+total+' · '+(bayar==='qris'?'QRIS':'Tunai')+' · ':'')+rincian(lines));
+  catatStok(req,res,type==='in'?'Barang masuk':offline?'Penjualan (offline)':'Penjualan',(sale?'Struk #'+sale.no+' · Rp '+total+' · '+(bayar==='qris'?'QRIS':'Tunai')+' · ':'')+rincian(lines));
   save(); res.json({ok:true,total,bayar,terdeteksi:!!(sale&&sale.qrisId),sale});
 });
 // Batalkan penjualan: stok dikembalikan persis seperti sebelum dijual, dan tidak dihitung lagi di laporan.

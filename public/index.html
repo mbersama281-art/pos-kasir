@@ -157,6 +157,7 @@ dialog::backdrop{background:#0008}
   </div>
 </div>
 <div id="toast"></div>
+<div id="offBar" class="alert hide" style="max-width:980px;margin:0 auto 12px;border-color:#f5c26b;background:#fff8e6"></div>
 <div class="wrap">
 <div class="sheet" id="sheet"></div>
 <main>
@@ -397,7 +398,9 @@ function toast(m){
 }
 
 async function api(url, method='GET', body){
-  const r = await fetch(url,{method,headers:{'content-type':'application/json','x-token':localStorage.token||''},body: body?JSON.stringify(body):undefined});
+  let r;
+  try{ r = await fetch(url,{method,headers:{'content-type':'application/json','x-token':localStorage.token||''},body: body?JSON.stringify(body):undefined}); }
+  catch(e){ const er=new Error('Internet putus / server tidak terjangkau');er.offline=true;throw er }
   if(r.status===401){ME=null;showLogin('login');throw new Error('Silakan masuk dulu')}
   const j = await r.json().catch(()=>({}));
   if(!r.ok) throw new Error(j.error||'Error');
@@ -438,7 +441,7 @@ function tab(k){
   if(sec!=='kasir') stopCam();
   if(typeof stopCariCam==='function') stopCariCam();
   if(p.soon) $('soonTitle').textContent=p.n.replace('&amp;','&');
-  if(sec==='kasir'){const m=k==='gudang'?'in':'out';if(m!==kMode)cart=[];kMode=m;loadKasir()}
+  if(sec==='kasir'){gantiMode(k==='gudang'?'in':'out');loadKasir()}
   if(sec==='lap') loadLap();
   if(sec==='beranda') loadBeranda();
   if(sec==='pesanan') loadPesanan();
@@ -634,10 +637,11 @@ async function submitLogin(){
       if(pw!==$('l_pass2').value) throw new Error('Password tidak sama');
       r=await postJson(lMode==='setup'?'/api/auth/setup':lMode==='warung'?'/api/auth/daftar-warung':'/api/auth/daftar',{kode:$('l_kode').value,warung:$('l_warung').value,nama,password:pw});
     }else r=await postJson('/api/auth/login',{nama,password:pw});
-    lupaWarung();localStorage.token=r.token;ME=r.user;['l_pass','l_pass2','l_kode','l_warung'].forEach(i=>$(i).value='');startApp();
+    lupaWarung();localStorage.token=r.token;ME=r.user;localStorage.me=JSON.stringify(ME);['l_pass','l_pass2','l_kode','l_warung'].forEach(i=>$(i).value='');startApp();
   }catch(e){$('lMsg').textContent=e.message}
 }
 function startApp(){
+  tampilOffBar();kirimAntrian();
   $('loginBox').classList.add('hide');applyRole();syncProfil();load();cekQris();if(!window._qt)window._qt=setInterval(cekQris,15000);
   tab(ME.role==='kasir'?'kasir':'beranda');
 }
@@ -647,8 +651,11 @@ async function boot(){
     if(st.setup){showLogin('setup');return}
     const me=localStorage.token?await fetch('/api/auth/me',{headers:{'x-token':localStorage.token}}):null;
     if(!me||!me.ok){showLogin('login');return}
-    ME=await me.json();startApp();
-  }catch(e){showLogin('login');$('lMsg').textContent='Tidak bisa terhubung ke server. Pastikan server.js terbaru sudah terpasang.'}
+    ME=await me.json();localStorage.me=JSON.stringify(ME);startApp();
+  }catch(e){
+    // Internet putus tapi pernah masuk di HP ini: buka Kasir pakai data yang tersimpan di HP
+    if(localStorage.token&&localStorage.me&&localStorage.itemsHp){ME=JSON.parse(localStorage.me);startApp();tab('kasir');setTimeout(()=>toast('📴 Offline: Kasir memakai data di HP'),300);return}
+    showLogin('login');$('lMsg').textContent='Tidak bisa terhubung ke server. Cek internet lalu buka lagi.'}
 }
 async function gantiPassword(){
   try{await api('/api/auth/password','POST',{lama:$('pw_lama').value,baru:$('pw_baru').value});$('pw_lama').value='';$('pw_baru').value='';toast('Password diganti ✅')}catch(e){toast(e.message)}
@@ -704,7 +711,7 @@ function namaWarung(){return getProfil().warung||localStorage.namaWarung||'Maju 
 function applyNama(){
   const P=getProfil();
   document.querySelectorAll('.nmw').forEach(e=>e.textContent=namaWarung());
-  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v35';
+  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v36';
   document.title=namaWarung();
 }
 function renderProfil(){
@@ -745,9 +752,11 @@ function renderCari(){
 }
 function openCari(){$('cq').value='';renderCari();dlgCari.showModal();$('cq').focus()}
 
-async function keluar(){try{await api('/api/auth/logout','POST')}catch(e){}localStorage.removeItem('token');lupaWarung();ME=null;location.reload()}
+async function keluar(){
+  if(ambilAntrian('antrian').length){await kirimAntrian();if(ambilAntrian('antrian').length){toast('Masih ada penjualan offline yang belum terkirim. Sambungkan internet dulu sebelum keluar.');return}}
+  try{await api('/api/auth/logout','POST')}catch(e){}localStorage.removeItem('token');lupaWarung();ME=null;location.reload()}
 // Profil disimpan di HP; hapus saat ganti akun supaya nama/QRIS warung lain tidak ikut tampil
-function lupaWarung(){localStorage.removeItem('profil');localStorage.removeItem('namaWarung')}
+function lupaWarung(){['profil','namaWarung','itemsHp','me','keranjang_out','keranjang_in'].forEach(k=>localStorage.removeItem(k));cart=[]}
 async function backup(){
   try{
     const r=await fetch('/api/backup',{headers:{'x-token':localStorage.token||''}});
@@ -791,6 +800,7 @@ async function loadBeranda(){
         <div class="stat"><small>Untung</small><b class="${r.hariIni.untung<0?'neg':'pos'}">${rp(r.hariIni.untung)}</b></div>
         <div class="stat"><small>Barang terjual</small><b>${r.hariIni.terjual}</b></div>
       </div>
+      ${it.some(i=>!(i.beli>0))?`<div class="alert" style="border-color:#f5c26b"><span>⚠️ <b>${it.filter(i=>!(i.beli>0)).length} barang belum ada harga beli</b>, jadi untungnya dihitung seolah modal Rp 0 (kelihatan lebih besar).</span><button class="alt sm" onclick="tab('produk')">Lengkapi</button></div>`:''}
       <h3>Pembayaran hari ini</h3>
       <div class="stats"><div class="stat"><small>💵 Tunai</small><b>${rp(bh.tunai)}</b></div><div class="stat"><small>📱 QRIS</small><b>${rp(bh.qris)}</b></div><div class="stat"><small>Jumlah transaksi</small><b>${r.transaksiHariIni||0}</b></div></div>
       <h3>Penjualan 7 hari terakhir</h3>
@@ -803,13 +813,19 @@ async function loadBeranda(){
   }catch(e){toast(e.message)}
 }
 
-let kMode='out', cart=[], cam=null, camTimer=null, lastCode='', lastT=0, pendingCode='';
+let kMode='out', cart=ambilCart('out'), cam=null, camTimer=null, lastCode='', lastT=0, pendingCode='';
 async function loadKasir(){
-  try{items=await api('/api/items');renderKasir()}catch(e){toast(e.message)}
+  try{items=await api('/api/items');simpanItemsHp()}
+  catch(e){if(e.offline&&localStorage.itemsHp){items=JSON.parse(localStorage.itemsHp);kurangiStokAntrian()}else toast(e.message)}
+  renderKasir();
   setTimeout(()=>$('kcode').focus(),150);
 }
 let bayar='tunai';
-function setMode(m){if(m!==kMode){cart=[];cartKunci=''}kMode=m;renderKasir()}
+// Keranjang disimpan di HP (terpisah untuk Jual dan Barang Masuk), jadi tidak hilang kalau halaman ter-refresh / HP tertutup
+function simpanCart(){try{localStorage['keranjang_'+kMode]=JSON.stringify(cart)}catch(e){}}
+function ambilCart(m){try{return JSON.parse(localStorage['keranjang_'+m]||'[]')}catch(e){return[]}}
+function gantiMode(m){if(m===kMode)return;simpanCart();kMode=m;cart=ambilCart(m);cartKunci=''}
+function setMode(m){gantiMode(m);renderKasir()}
 // <cocok>
 const norm=s=>String(s).toLowerCase().replace(/[^a-z0-9 ]+/g,' ').replace(/\s+/g,' ').trim();
 function lev(a,b){const d=[];for(let i=0;i<=a.length;i++)d[i]=[i];for(let j=1;j<=b.length;j++)d[0][j]=j;for(let i=1;i<=a.length;i++)for(let j=1;j<=b.length;j++)d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1));return d[a.length][b.length]}
@@ -912,6 +928,7 @@ function renderKasir(){
       <div class="row">${it.isi>0?`<select style="width:auto;margin:0" onchange="gantiUnitCart(${idx},this.value)"><option value="satuan"${l.unit==='satuan'?' selected':''}>${esc(it.satuan)}</option><option value="dus"${l.unit==='dus'?' selected':''}>${esc(BS(it))} (isi ${it.isi})</option></select>`:''}<input type="number" inputmode="numeric" min="1" value="${l.qty}" style="width:80px;margin:0" onchange="cart[${idx}].qty=Math.max(0,+this.value||0);renderKasir()">
       <button class="sm red" onclick="cart.splice(${idx},1);renderKasir()">✕</button></div></div></div>`;
   }).join('')||'<p class="muted" style="text-align:center">Belum ada barang. Ketik nama barang untuk mulai.</p>';
+  simpanCart();
   $('ktotal').textContent=kMode==='out'?'Total jual: '+rp(total):'Total modal: '+rp(total);
   const P=getProfil();
   $('qrisBox').classList.toggle('hide',!(bayar==='qris'&&kMode==='out'));
@@ -946,9 +963,62 @@ async function selesaiKasir(){
       if(kMode==='out'&&rc.sale) tampilStruk(rc.sale,(rc.terdeteksi?'Pembayaran terdeteksi ✅ ':'Penjualan tercatat ✅ ')+noStruk(rc.sale));
     }
     cart=[];cartKunci='';$('kTerima').value='';loadKasir();
-  }catch(e){toast(e.message);renderKasir()}
+  }catch(e){
+    if(e.offline&&kMode==='out'){simpanOffline(lines);return}
+    toast(e.message);renderKasir()}
   finally{sedangKirim=false;btn.disabled=false;btn.textContent='✔ Selesai'}
 }
+// ===== Jualan saat internet putus =====
+// Penjualan disimpan di HP (antrian), stok di HP dikurangi, lalu dikirim otomatis begitu internet kembali.
+// Tiap penjualan membawa kuncinya sendiri, jadi aman walaupun terkirim lebih dari sekali.
+const ambilAntrian=k=>{try{return JSON.parse(localStorage[k]||'[]')}catch(e){return[]}};
+const simpanAntrian=(k,v)=>{localStorage[k]=JSON.stringify(v);tampilOffBar()};
+function simpanItemsHp(){try{localStorage.itemsHp=JSON.stringify(items)}catch(e){}}
+function kurangiStokAntrian(){
+  for(const a of ambilAntrian('antrian'))for(const l of a.body.lines){const it=items.find(i=>i.id===l.itemId);if(it)it.stok-=l.unit==='dus'?l.qty*(it.isi||0):l.qty}
+}
+function simpanOffline(lines){
+  const body={type:'out',lines,kunci:cartKunci,bayar,diterima:+$('kTerima').value||0,offline:true,waktu:Date.now()};
+  const sl=lines.map(l=>{const it=items.find(i=>i.id===l.itemId)||{};return{itemId:l.itemId,nama:it.nama||'',unit:l.unit,satuan:it.satuan||'',besar:BS(it),qty:l.qty,harga:hargaUnit(it,l.unit)}});
+  const total=sl.reduce((a,l)=>a+l.harga*l.qty,0);
+  simpanAntrian('antrian',ambilAntrian('antrian').concat([{body,token:localStorage.token||'',total,ringkas:sl.map(l=>l.qty+' '+l.nama).join(', ')}]));
+  lines.forEach(l=>{const it=items.find(i=>i.id===l.itemId);if(it)it.stok-=l.unit==='dus'?l.qty*(it.isi||0):l.qty});
+  cart=[];cartKunci='';$('kTerima').value='';renderKasir();
+  tampilStruk({id:body.kunci,t:body.waktu,bayar,total,diterima:body.diterima,kasir:ME?ME.nama:'',lines:sl},'📴 Tersimpan di HP (offline). Terkirim otomatis saat internet kembali.');
+}
+let sedangSinkron=false;
+async function kirimAntrian(){
+  if(sedangSinkron)return;let q=ambilAntrian('antrian');if(!q.length){tampilOffBar();return}
+  sedangSinkron=true;let terkirim=0;
+  try{
+    while(q.length){
+      const a=q[0];let r;
+      try{r=await fetch('/api/checkout',{method:'POST',headers:{'content-type':'application/json','x-token':a.token},body:JSON.stringify(a.body)})}catch(e){break}
+      if(r.ok)terkirim++;
+      else{const j=await r.json().catch(()=>({}));a.error=j.error||('Ditolak server ('+r.status+')');simpanAntrian('antrianGagal',ambilAntrian('antrianGagal').concat([a]))}
+      q=ambilAntrian('antrian').filter(x=>x.body.kunci!==a.body.kunci);simpanAntrian('antrian',q);
+    }
+  }finally{sedangSinkron=false}
+  if(terkirim){toast('✅ '+terkirim+' penjualan offline sudah terkirim ke server');if(curK==='kasir')loadKasir()}
+  tampilOffBar();
+}
+function tampilOffBar(){
+  const q=ambilAntrian('antrian'),g=ambilAntrian('antrianGagal'),b=$('offBar');if(!b)return;
+  const off=!navigator.onLine,teks=[];
+  if(off)teks.push('<b>📴 Internet putus.</b> Penjualan tetap bisa, disimpan di HP dulu.');
+  if(q.length)teks.push(q.length+' penjualan menunggu terkirim ('+rp(q.reduce((a,x)=>a+x.total,0))+').');
+  if(g.length)teks.push('<b>'+g.length+' penjualan offline ditolak server.</b> <button class="sm alt" onclick="lihatGagal()">Lihat</button>');
+  b.innerHTML='<span>'+teks.join(' ')+'</span>'+(q.length&&!off?'<button class="sm" onclick="kirimAntrian()">Kirim sekarang</button>':'');
+  b.classList.toggle('hide',!teks.length);
+}
+async function lihatGagal(){
+  const g=ambilAntrian('antrianGagal');if(!g.length)return tampilOffBar();
+  const pesan=g.map(a=>'• '+new Date(a.body.waktu).toLocaleString('id-ID')+' · '+rp(a.total)+' · '+a.ringkas+'\n  Alasan: '+a.error).join('\n');
+  if(await tanya({judul:'Penjualan offline yang ditolak',pesan:pesan+'\n\nCatat ulang lewat Kasir kalau perlu, lalu hapus daftar ini.',ok:'Hapus daftar ini',bahaya:true}))simpanAntrian('antrianGagal',[]);
+}
+window.addEventListener('online',()=>{tampilOffBar();kirimAntrian()});
+window.addEventListener('offline',tampilOffBar);
+setInterval(kirimAntrian,20000);
 async function toggleCam(){
   if(cam){stopCam();return}
   if(!('BarcodeDetector' in window)){toast('Browser ini belum mendukung scan kamera. Pakai Chrome Android, atau alat scan barcode.');return}
@@ -1042,7 +1112,7 @@ async function hapusOrd(id){
 }
 
 async function load(){
-  try{ items = await api('/api/items'); kats = await api('/api/kategori').catch(()=>[]); renderStok(); }catch(e){toast(e.message)}
+  try{ items = await api('/api/items'); simpanItemsHp(); kats = await api('/api/kategori').catch(()=>[]); renderStok(); }catch(e){toast(e.message)}
 }
 
 function renderStok(){
@@ -1050,11 +1120,12 @@ function renderStok(){
   const kodeQ=bentukBarcode(q)?nb(q):'';
   const list = items.filter(i=>(i.nama+' '+(i.kategori||'')).toLowerCase().includes(q)||(kodeQ&&[i.kode,i.kodeDus].some(k=>k&&nb(k)===kodeQ)));
   const low = items.filter(i=>i.stok<=i.min).length;
-  $('ringkas').textContent = items.length+' barang'+(low?' • ⚠️ '+low+' hampir habis':'');
+  const tanpaModal = items.filter(i=>!(i.beli>0)).length;
+  $('ringkas').textContent = items.length+' barang'+(low?' • ⚠️ '+low+' hampir habis':'')+(tanpaModal?' • '+tanpaModal+' tanpa harga beli':'');
   $('list').innerHTML = list.map(i=>`
     <div class="card">
       <div class="row">
-        <div><b>${esc(i.nama)}</b>${i.kategori?` <span class="badge" style="font-size:11px;background:#e4eaf7;color:#334">${esc(i.kategori)}</span>`:''}<div class="muted">Jual ${rp(i.jual)}/${esc(i.satuan)}${i.isi>0?' • '+rp(i.jualDus||i.jual*i.isi)+'/'+esc(BS(i)):''} • Modal ${rp(i.beli)}</div></div>
+        <div><b>${esc(i.nama)}</b>${i.kategori?` <span class="badge" style="font-size:11px;background:#e4eaf7;color:#334">${esc(i.kategori)}</span>`:''}<div class="muted">Jual ${rp(i.jual)}/${esc(i.satuan)}${i.isi>0?' • '+rp(i.jualDus||i.jual*i.isi)+'/'+esc(BS(i)):''} ${i.beli>0?' • Modal '+rp(i.beli):' • <b style="color:#b45309">⚠️ harga beli belum diisi</b>'}</div></div>
         <span class="badge ${i.stok<=i.min?'low':''}">${stokTxt(i)}</span>
       </div>
       <div class="row" style="margin-top:10px">

@@ -164,7 +164,7 @@ function izin(u, req) {
   if (u.role === 'pemilik') return true;
   const k = req.method + ' ' + req.path.replace(/\/(?=[a-z0-9]*\d)[a-z0-9]{8,}/g, '/:id');
   if (k.startsWith('POST /auth/') || k === 'GET /auth/me') return true;
-  if (u.role === 'admin') return !k.includes(' /users') && !k.includes(' /pendaftaran') && k !== 'GET /backup' && !k.includes(' /pulihkan') && !k.includes(' /cadangan');
+  if (u.role === 'admin') return !k.includes(' /users') && !k.includes(' /pendaftaran') && k !== 'GET /backup' && !k.includes(' /pulihkan') && !k.includes(' /cadangan') && !k.includes(' /hapus-transaksi');
   return ['GET /items', 'GET /kategori', 'GET /sales', 'GET /profil', 'GET /qris', 'POST /scan', 'GET /kasbon', 'GET /kasbon/:id', 'POST /kasbon/:id/bayar', 'GET /tutup-kasir', 'POST /tutup-kasir'].includes(k) || (k === 'POST /checkout' && !(req.body && req.body.type === 'in'));
 }
 // Catatan aktivitas per warung
@@ -926,6 +926,26 @@ app.post('/api/pulihkan', (req, res) => {
   rapikanToko(t);
   audit(t, 'Data dipulihkan', 'Dari ' + asal + ' · ' + t.items.length + ' barang, ' + t.sales.length + ' penjualan', req.user.nama); res.locals.sudahDicatat = true;
   save(); res.json({ ok: true, barang: t.items.length, penjualan: t.sales.length });
+});
+// ---- Hapus semua transaksi (khusus pemilik), mis. untuk membersihkan transaksi percobaan ----
+// Penjualan, kasbon, dan tutup kasir dihapus; stok dari penjualan yang belum dibatalkan dikembalikan.
+// Barang, kategori, pengguna, pengeluaran, barang masuk, dan Riwayat Aktivitas tetap. Data sebelumnya disimpan dulu di server.
+app.post('/api/hapus-transaksi', (req, res) => {
+  if (String((req.body || {}).konfirmasi || '').trim().toUpperCase() !== 'HAPUS') return res.status(400).json({ error: 'Ketik HAPUS untuk konfirmasi' });
+  const t = T();
+  try {
+    fs.mkdirSync(CADANGAN_DIR, { recursive: true });
+    const sekarang = {}; for (const k of KUNCI_PULIH()) sekarang[k] = t[k];
+    fs.writeFileSync(path.join(CADANGAN_DIR, 'sebelum-hapus-transaksi-' + req.user.tokoId + '-' + Date.now() + '.json'), JSON.stringify(sekarang));
+  } catch (e) { return res.status(500).json({ error: 'Gagal menyimpan cadangan dulu, tidak ada yang dihapus: ' + e.message }); }
+  let kembali = 0;
+  for (const x of t.tx) if (x.type === 'out' && !x.batal) { const it = t.items.find(i => i.id === x.itemId); if (it) { it.stok = Math.round(((+it.stok || 0) + x.qty) * 100) / 100; kembali++; } }
+  const jual = t.sales.length, omzet = t.sales.filter(s => !s.batal).reduce((a, s) => a + s.total, 0);
+  t.tx = t.tx.filter(x => x.type !== 'out');
+  t.sales = []; t.kasbon = []; t.tutupKasir = []; t.masukKunci = [];
+  for (const q of t.qris) { q.matched = false; delete q.saleId; }
+  audit(t, 'Semua transaksi dihapus', jual + ' penjualan (Rp ' + omzet + '), kasbon & tutup kasir dikosongkan, stok dikembalikan (' + kembali + ' catatan)', req.user.nama); res.locals.sudahDicatat = true;
+  save(); res.json({ ok: true, penjualan: jual, omzet });
 });
 app.get('/api/backup', (req, res) => {
   res.setHeader('Content-Disposition', 'attachment; filename="warung-stok-cadangan.json"');

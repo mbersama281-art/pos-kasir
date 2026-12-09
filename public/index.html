@@ -199,6 +199,9 @@ dialog::backdrop{background:#0008}
         <label>Cadangan otomatis di server<select id="pulihTgl"></select></label>
         <div class="row" style="gap:8px;margin-top:10px;justify-content:flex-start;flex-wrap:wrap"><button class="sm red" onclick="pulihkanTgl()">Pulihkan tanggal ini</button>
         <label class="btn sm alt" style="display:inline-block;margin:0;padding:7px 12px;font-size:14px;background:#e4eaf7;color:var(--ink);cursor:pointer">Pulihkan dari file…<input type="file" accept=".json,application/json" class="hide" onchange="pulihkanFile(this)"></label></div></div></div>
+    <div class="card pml" style="border-color:#f5b5b5"><b>Hapus semua transaksi</b>
+      <p class="muted">Untuk membersihkan transaksi percobaan. Yang dihapus: semua penjualan, kasbon, dan riwayat tutup kasir. Stok dari penjualan dikembalikan. Barang, kategori, pengguna, pengeluaran, dan barang masuk tetap. Data sebelumnya disimpan dulu di server (bisa dipulihkan).</p>
+      <button class="red" onclick="hapusSemuaTransaksi()">Hapus semua transaksi</button></div>
     <div class="card instCard hide"><b>📲 Aplikasi Dagangku Laris</b>
       <p class="muted">Install supaya aplikasi <b>Dagangku Laris</b> muncul sebagai ikon di layar HP atau komputer dan terbuka layar penuh seperti aplikasi biasa. Data tetap tersimpan di server, jadi tetap perlu internet.</p>
       <button onclick="installApp()">Install aplikasi</button></div>
@@ -832,7 +835,7 @@ function namaWarung(){return getProfil().warung||localStorage.namaWarung||'Maju 
 function applyNama(){
   const P=getProfil();
   document.querySelectorAll('.nmw').forEach(e=>e.textContent=namaWarung());
-  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v40';
+  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v41';
   document.title=namaWarung();
 }
 function renderProfil(){
@@ -899,6 +902,12 @@ async function pulihkanFile(inp){
   const f=inp.files[0];inp.value='';if(!f)return;
   let data;try{data=JSON.parse(await f.text())}catch(e){toast('File tidak bisa dibaca. Pilih file cadangan .json dari tombol Unduh Cadangan.');return}
   pulihkan({data},'isi file "'+f.name+'"');
+}
+async function hapusSemuaTransaksi(){
+  const v=await tanya({judul:'Hapus semua transaksi?',pesan:'Semua penjualan, kasbon, dan riwayat tutup kasir akan dihapus, dan stoknya dikembalikan. Tidak bisa dibatalkan dari sini.\n\nKetik HAPUS untuk lanjut.',input:true,label:'Ketik HAPUS',ok:'Hapus semua',bahaya:true});
+  if(v===null)return;
+  if(String(v).trim().toUpperCase()!=='HAPUS'){toast('Belum dihapus: ketik HAPUS untuk konfirmasi');return}
+  try{const r=await api('/api/hapus-transaksi','POST',{konfirmasi:'HAPUS'});cart=[];localStorage.removeItem('keranjang_out');toast('Terhapus ✅ '+r.penjualan+' penjualan. Stok sudah dikembalikan.');load()}catch(e){toast(e.message)}
 }
 async function loadBeranda(){
   try{

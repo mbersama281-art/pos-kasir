@@ -408,8 +408,10 @@ dialog::backdrop{background:#0008}
 <dialog id="dlgAssign">
   <b>Barcode baru: <span id="asKode"></span></b>
   <p class="muted">Kode ini belum terdaftar. Ini barcode untuk barang yang mana?</p>
-  <label>Barang<select id="asItem"></select></label>
-  <label>Ini barcode untuk<select id="asUnit"><option value="satuan">Satuan (per bungkus/pcs)</option><option value="dus">Dus / kemasan besar</option></select></label>
+  <label>Ini barcode untuk<select id="asUnit" onchange="isiAssign()"><option value="satuan">Satuan (per bungkus/pcs)</option><option value="dus">Dus / kemasan besar</option></select></label>
+  <label>Cari barang<input id="asCari" autocomplete="off" placeholder="🔍 ketik nama barang..." oninput="isiAssign()"></label>
+  <label>Barang <span class="muted" id="asJml"></span><select id="asItem" size="6" style="height:auto"></select></label>
+  <p class="muted" style="margin:6px 0 0">Barang yang belum punya barcode ditaruh paling atas. Barangnya belum ada? <a href="#" onclick="barangBaruAssign();return false">Tambah barang baru</a></p>
   <div style="text-align:right;margin-top:14px"><button class="alt" onclick="dlgAssign.close()">Batal</button> <button onclick="simpanAssign()">Simpan &amp; tambahkan</button></div>
 </dialog>
 
@@ -1015,7 +1017,7 @@ function namaWarung(){return getProfil().warung||localStorage.namaWarung||'Maju 
 function applyNama(){
   const P=getProfil();
   document.querySelectorAll('.nmw').forEach(e=>e.textContent=namaWarung());
-  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v46';
+  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v47';
   document.title=namaWarung();
 }
 function renderProfil(){
@@ -1231,10 +1233,20 @@ function addCode(c){
   c=String(c).trim(); if(!c||dlgAssign.open) return;
   const f=cariKode(items,c);if(f)return addCart(f.it.id,f.unit,1);
   if(ME&&ME.role==='kasir'){toast('Barcode '+c+' belum terdaftar. Ketik nama barangnya, atau minta admin mendaftarkan barcode ini.');return}
-  pendingCode=c; $('asKode').textContent=c;
-  $('asItem').innerHTML=items.map(i=>`<option value="${i.id}">${esc(i.nama)}</option>`).join('');
-  dlgAssign.showModal();
+  pendingCode=c; $('asKode').textContent=c; $('asCari').value=''; $('asUnit').value='satuan';
+  isiAssign(); dlgAssign.showModal(); setTimeout(()=>$('asCari').focus(),50);
 }
+// Daftar pilihan barang untuk barcode baru: bisa dicari, yang belum punya barcode (sesuai satuan/dus) paling atas
+function isiAssign(){
+  const dus=$('asUnit').value==='dus',q=norm($('asCari').value),lama=$('asItem').value;
+  const punya=i=>!!(dus?i.kodeDus:i.kode);
+  const L=items.filter(i=>!q||q.split(' ').every(w=>norm(i.nama+' '+(i.kategori||'')).includes(w)))
+    .sort((a,b)=>punya(a)-punya(b)||a.nama.localeCompare(b.nama,'id'));
+  $('asItem').innerHTML=L.map(i=>`<option value="${i.id}">${esc(i.nama)}${punya(i)?' (sudah ada barcode '+(dus?esc(BS(i)):'satuan')+')':''}${dus&&!(i.isi>0)?' (isi per dus belum diisi)':''}</option>`).join('');
+  $('asItem').value=L.some(i=>i.id===lama)?lama:(L[0]?L[0].id:'');
+  $('asJml').textContent=q?'('+L.length+' cocok)':'';
+}
+function barangBaruAssign(){const c=pendingCode;dlgAssign.close();openForm(null,{kode:c})}
 async function simpanAssign(){
   const it=items.find(i=>i.id===$('asItem').value), u=$('asUnit').value;
   if(!it){toast('Pilih barang');return}

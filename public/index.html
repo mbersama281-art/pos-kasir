@@ -311,7 +311,7 @@ dialog::backdrop{background:#0008}
 <dialog id="dlgNotif">
   <b>Pembayaran QRIS masuk</b>
   <div id="notifList" style="margin-top:8px"></div>
-  <div class="row" style="margin-top:14px;flex-wrap:wrap;justify-content:flex-start;gap:8px"><button class="sm alt" onclick="aktifkanNotif()">🔔 Aktifkan notifikasi browser</button><button class="sm alt" onclick="tandaiDibaca()">Tandai dibaca</button><button class="sm" onclick="$('dlgNotif').close()">Tutup</button></div>
+  <div class="row" style="margin-top:14px;flex-wrap:wrap;justify-content:flex-start;gap:8px"><button class="sm alt" onclick="aktifkanNotif()">🔔 Aktifkan notifikasi browser</button><button class="sm alt" onclick="tandaiDibaca()">Tandai dibaca</button><button class="sm alt hide" id="btnHapusSimulasi" onclick="hapusSimulasi()">🗑️ Hapus notif tes</button><button class="sm" onclick="$('dlgNotif').close()">Tutup</button></div>
 </dialog>
 
 <dialog id="dlgKasbon">
@@ -823,7 +823,12 @@ async function cekQris(){
 }
 function bukaNotif(){
   $('notifList').innerHTML=qrisList.map(x=>`<div class="row" style="padding:9px 0;border-top:1px solid var(--line)"><div><b class="pos">${rp(x.nominal)}</b><div class="muted">${esc(x.pengirim||'-')} · ${jam(x.t)}</div></div><span class="badge" style="font-size:11px${x.simulasi?';background:#e4eaf7;color:#334':''}">${x.simulasi?'simulasi':x.matched?'cocok dgn penjualan':'belum dicocokkan'}</span></div>`).join('')||'<p class="muted">Belum ada pembayaran QRIS yang masuk.</p>';
+  $('btnHapusSimulasi').classList.toggle('hide',!(ME&&ME.role!=='kasir'&&qrisList.some(x=>x.simulasi)));
   $('dlgNotif').showModal();
+}
+async function hapusSimulasi(){
+  if(!await konfirmasi('Hapus semua notifikasi tes (simulasi)? Pembayaran QRIS asli tidak ikut terhapus.',{ok:'Hapus'}))return;
+  try{const r=await api('/api/qris/simulasi','DELETE');await cekQris();bukaNotif();toast(r.dihapus+' notif tes dihapus ✅')}catch(e){toast(e.message)}
 }
 function tandaiDibaca(){qrisSeen=qrisList.length?qrisList[0].t:Date.now();localStorage.qrisSeen=qrisSeen;cekQris();toast('Ditandai dibaca')}
 function aktifkanNotif(){
@@ -841,7 +846,7 @@ function namaWarung(){return getProfil().warung||localStorage.namaWarung||'Maju 
 function applyNama(){
   const P=getProfil();
   document.querySelectorAll('.nmw').forEach(e=>e.textContent=namaWarung());
-  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v44';
+  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v45';
   document.title=namaWarung();
 }
 function renderProfil(){

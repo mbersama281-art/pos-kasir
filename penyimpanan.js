@@ -14,7 +14,7 @@ try { ({ DatabaseSync } = require('node:sqlite')); }
 catch (e) { console.error('Database SQLite tidak tersedia di Node ' + process.version + '. Butuh Node 22.13 atau lebih baru.'); throw e; }
 
 // Daftar per warung yang disimpan per baris. Sisanya (profil, integrasi, pendaftaran, penanda) disimpan di tabel warung.
-const KOLEKSI = ['items', 'tx', 'orders', 'kontak', 'sales', 'expenses', 'kategori', 'audit', 'qris', 'kasbon', 'tutupKasir', 'opname'];
+const KOLEKSI = ['items', 'tx', 'orders', 'kontak', 'sales', 'expenses', 'kategori', 'audit', 'qris', 'kasbon', 'tutupKasir', 'opname', 'utangDagang'];
 const KOLEKSI_AKAR = ['users', 'sessions'];
 const AKUN = ''; // "warung" untuk akun & sesi
 const URUTAN = '_urutanKunci'; // urutan kunci data warung, disimpan bersama bagian warung

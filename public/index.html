@@ -841,7 +841,7 @@ function namaWarung(){return getProfil().warung||localStorage.namaWarung||'Maju 
 function applyNama(){
   const P=getProfil();
   document.querySelectorAll('.nmw').forEach(e=>e.textContent=namaWarung());
-  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v43';
+  $('hsub').textContent=(ME?ME.nama+' · '+ME.role:(P.pemilik||'Warung Kelontong'))+' · v44';
   document.title=namaWarung();
 }
 function renderProfil(){

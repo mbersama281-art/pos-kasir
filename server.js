@@ -19,24 +19,39 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 const DATA_SEMENTARA = process.env.RAILWAY_ENVIRONMENT ? !(VOL && (path.resolve(DATA_DIR) + '/').startsWith(path.resolve(VOL) + '/')) : !process.env.DATA_DIR;
 if (DATA_SEMENTARA) console.warn('PERINGATAN: data tidak disimpan di Volume. Data akan hilang setiap deploy. Pasang Volume di Railway (mount path /data).');
 
-// Baca database. Kalau file ada tapi rusak, JANGAN mulai dari kosong (itu akan menimpa data):
-// coba cadangan terakhir (db.json.bak); kalau itu juga rusak, hentikan server supaya data bisa diselamatkan.
+// ---- Database ----
+// Data disimpan di database SQLite (DATA_DIR/dagangku.db), lihat penyimpanan.js.
+// Versi lama memakai satu file db.json: saat pertama jalan, isinya dipindahkan otomatis ke database,
+// diperiksa harus sama persis, lalu file lama diberi nama db.json.sudah-dipindah (tidak dihapus).
+const { buka: bukaDatabase, teksBaku } = require('./penyimpanan.js');
+const DB_SQLITE = path.join(DATA_DIR, 'dagangku.db');
 function bacaDb(file) { return JSON.parse(fs.readFileSync(file, 'utf8')); }
-let root = { toko: {}, users: [], sessions: [] };
 const BAK_FILE = DB_FILE + '.bak';
-if (fs.existsSync(DB_FILE)) {
-  try { root = bacaDb(DB_FILE); }
-  catch (e) {
-    const rusak = DB_FILE + '.rusak-' + Date.now();
-    fs.copyFileSync(DB_FILE, rusak);
-    console.error('db.json rusak (' + e.message + '), disalin ke ' + rusak);
-    try { root = bacaDb(BAK_FILE); fs.copyFileSync(BAK_FILE, DB_FILE); console.error('Memakai cadangan ' + BAK_FILE); }
-    catch (e2) { console.error('Cadangan juga tidak bisa dibaca. Server dihentikan supaya data tidak tertimpa.'); process.exit(1); }
+// Baca db.json lama. Kalau rusak, JANGAN mulai dari kosong: coba db.json.bak; kalau itu juga rusak, hentikan server supaya data bisa diselamatkan.
+function bacaJsonLama() {
+  if (fs.existsSync(DB_FILE)) {
+    try { return bacaDb(DB_FILE); }
+    catch (e) {
+      const rusak = DB_FILE + '.rusak-' + Date.now();
+      fs.copyFileSync(DB_FILE, rusak);
+      console.error('db.json rusak (' + e.message + '), disalin ke ' + rusak);
+      try { const r = bacaDb(BAK_FILE); console.error('Memakai cadangan ' + BAK_FILE); return r; }
+      catch (e2) { console.error('Cadangan juga tidak bisa dibaca. Server dihentikan supaya data tidak tertimpa.'); process.exit(1); }
+    }
   }
-} else if (fs.existsSync(BAK_FILE)) {
   // Server mati di tengah penyimpanan sebelum db.json baru selesai: pakai cadangan
-  try { root = bacaDb(BAK_FILE); fs.copyFileSync(BAK_FILE, DB_FILE); } catch (e) { console.error('db.json tidak ada dan cadangan rusak. Server dihentikan.'); process.exit(1); }
+  if (fs.existsSync(BAK_FILE)) { try { return bacaDb(BAK_FILE); } catch (e) { console.error('db.json tidak ada dan cadangan rusak. Server dihentikan.'); process.exit(1); } }
+  return null;
 }
+const DB = bukaDatabase(DB_SQLITE);
+let root, dariJson = false;
+if (DB.kosong()) {
+  // Database baru (atau pemindahan sebelumnya belum selesai): kosongkan sisa, lalu ambil dari db.json kalau ada
+  DB.db.exec('DELETE FROM catatan; DELETE FROM warung; DELETE FROM info;');
+  root = bacaJsonLama();
+  dariJson = !!root;
+  if (!root || typeof root !== 'object' || Array.isArray(root)) root = { toko: {}, users: [], sessions: [] };
+} else root = DB.muat();
 // ---- Banyak warung: tiap warung punya data sendiri di root.toko[id]; akun & sesi disimpan bersama ----
 // Format lama (satu warung, data langsung di akar file) dipindahkan otomatis ke warung "utama".
 const TENANT = ['items', 'tx', 'orders', 'kontak', 'profil', 'sales', 'expenses', 'kategori', 'audit', 'qris', 'integrasi', 'pendaftaran', 'kasbon', 'tutupKasir', 'opname'];
@@ -66,12 +81,9 @@ const als = new AsyncLocalStorage();
 const T = () => { const t = als.getStore(); if (!t) throw new Error('Warung belum dipilih'); return t; };
 // Darurat lupa password pemilik: set RESET_USERS=1 di Railway, deploy, buat akun baru, LALU HAPUS variabelnya.
 if (process.env.RESET_USERS === '1') { root.users = []; root.sessions = []; }
-// Simpan aman: tulis ke file sementara, fsync, lalu rename (atomik). db.json lama disimpan sebagai db.json.bak.
+// Simpan: hanya data yang berubah ditulis ke database, dalam satu transaksi (semua tersimpan atau tidak sama sekali)
 function save() {
-  const tmp = DB_FILE + '.tmp', fd = fs.openSync(tmp, 'w');
-  try { fs.writeSync(fd, JSON.stringify(root)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-  if (fs.existsSync(DB_FILE)) fs.copyFileSync(DB_FILE, BAK_FILE);
-  fs.renameSync(tmp, DB_FILE);
+  DB.simpan(root);
   cadanganHarian();
 }
 // Cadangan otomatis harian: salinan db.json per hari (WIB) di folder cadangan/, disimpan 14 hari terakhir.
@@ -80,10 +92,11 @@ const tglWib = (t = Date.now()) => new Date(t + (+process.env.TZ_OFFSET_HOURS ||
 let cadanganTerakhir = '';
 function cadanganHarian() {
   try {
-    const tgl = tglWib(); if (cadanganTerakhir === tgl || !fs.existsSync(DB_FILE)) return;
+    const tgl = tglWib(); if (cadanganTerakhir === tgl) return;
     fs.mkdirSync(CADANGAN_DIR, { recursive: true });
     const f = path.join(CADANGAN_DIR, 'db-' + tgl + '.json');
-    if (!fs.existsSync(f)) fs.copyFileSync(DB_FILE, f);
+    // Salinan harian tetap berupa file JSON (bisa dibuka & dipulihkan walau database bermasalah)
+    if (!fs.existsSync(f)) { const tmp = f + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(root)); fs.renameSync(tmp, f); }
     cadanganTerakhir = tgl;
     daftarCadangan().slice(SIMPAN_HARI).forEach(t => fs.unlinkSync(path.join(CADANGAN_DIR, 'db-' + t + '.json')));
   } catch (e) { console.error('Cadangan harian gagal: ' + e.message); }
@@ -137,6 +150,26 @@ function isiKategoriStandar(t) {
 if (Object.values(root.toko).map(isiKategoriStandar).some(Boolean)) { save(); console.log('Kategori umum warung ditambahkan'); }
 // Kemasan besar per barang (dus/slop/...). Rokok lama yang belum punya isian jadi slop.
 for (const t of Object.values(root.toko)) for (const i of t.items) if (!i.besar) i.besar = /rokok/i.test(i.kategori || '') ? 'slop' : 'dus';
+// Simpan semua perapian di atas. Kalau data baru dipindah dari db.json: baca ulang dari database dan pastikan sama persis.
+DB.simpan(root);
+if (DB.kosong()) {
+  if (dariJson) {
+    const cek = bukaDatabase(DB_SQLITE), hasil = cek.muat(); cek.tutup();
+    if (teksBaku(hasil) !== teksBaku(root)) {
+      console.error('Pemindahan db.json ke database TIDAK sama persis. db.json tidak diubah; server dihentikan supaya tidak ada data yang hilang.');
+      process.exit(1);
+    }
+    const jml = (k) => Object.values(root.toko).reduce((a, t) => a + t[k].length, 0);
+    DB.setInfo('dipindah', new Date().toISOString() + ' dari db.json: ' + Object.keys(root.toko).length + ' warung, ' + root.users.length + ' akun, ' + jml('items') + ' barang, ' + jml('sales') + ' penjualan');
+  }
+  DB.setInfo('versi', 1);
+  if (dariJson) {
+    // File lama tidak dihapus, hanya diberi nama baru supaya jelas sudah tidak dipakai
+    const akhiran = '.sudah-dipindah-ke-database';
+    for (const f of [DB_FILE, BAK_FILE]) if (fs.existsSync(f)) { try { fs.renameSync(f, f + akhiran); } catch (e) { console.error('Gagal mengganti nama ' + f + ': ' + e.message); } }
+    console.log('Data dipindah dari db.json ke database: ' + DB.info('dipindah'));
+  }
+}
 const daftarObj = v => Array.isArray(v) ? v.filter(x => x && typeof x === 'object' && !Array.isArray(x)) : []; // isi body yang harus berupa daftar
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 

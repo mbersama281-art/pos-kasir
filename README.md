@@ -12,4 +12,9 @@ Bisa dipakai banyak warung; data tiap warung terpisah.
 - `ADMIN_APLIKASI` = nama akun admin aplikasi (pisahkan koma), default `majubersama`. Admin aplikasi bisa melihat semua warung & pengguna dan menghapus transaksi.
 - `TZ_OFFSET_HOURS` = opsional, zona waktu (default 7 = WIB)
 
+## Penyimpanan data
+Data semua warung disimpan di database SQLite `/data/dagangku.db` (bawaan Node 22, tanpa layanan tambahan).
+Setiap perubahan hanya menulis baris yang berubah, dalam satu transaksi. Versi lama (file `db.json`) dipindahkan otomatis
+saat pertama jalan, diperiksa harus sama persis, lalu file lama diganti nama `db.json.sudah-dipindah-ke-database` (tidak dihapus).
+
 Cadangan otomatis harian disimpan di `/data/cadangan` (14 hari) dan bisa dipulihkan dari menu Pengaturan (pemilik).

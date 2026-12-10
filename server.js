@@ -54,7 +54,7 @@ if (DB.kosong()) {
 } else root = DB.muat();
 // ---- Banyak warung: tiap warung punya data sendiri di root.toko[id]; akun & sesi disimpan bersama ----
 // Format lama (satu warung, data langsung di akar file) dipindahkan otomatis ke warung "utama".
-const TENANT = ['items', 'tx', 'orders', 'kontak', 'profil', 'sales', 'expenses', 'kategori', 'audit', 'qris', 'integrasi', 'pendaftaran', 'kasbon', 'tutupKasir', 'opname'];
+const TENANT = ['items', 'tx', 'orders', 'kontak', 'profil', 'sales', 'expenses', 'kategori', 'audit', 'qris', 'integrasi', 'pendaftaran', 'kasbon', 'tutupKasir', 'opname', 'utangDagang'];
 let pindahLama = false;
 if (!root.toko) {
   root.toko = {};
@@ -68,7 +68,7 @@ if (!Array.isArray(root.users)) root.users = [];
 if (!Array.isArray(root.sessions)) root.sessions = [];
 for (const u of root.users) if (!u.tokoId) u.tokoId = 'utama';
 function rapikanToko(t) {
-  for (const k of ['items', 'tx', 'orders', 'kontak', 'sales', 'expenses', 'kategori', 'audit', 'qris', 'kasbon', 'tutupKasir', 'opname']) if (!Array.isArray(t[k])) t[k] = [];
+  for (const k of ['items', 'tx', 'orders', 'kontak', 'sales', 'expenses', 'kategori', 'audit', 'qris', 'kasbon', 'tutupKasir', 'opname', 'utangDagang']) if (!Array.isArray(t[k])) t[k] = [];
   if (!t.profil) t.profil = {};
   if (!t.integrasi) t.integrasi = { token: '' };
   if (!t.pendaftaran) t.pendaftaran = { kode: '' };
@@ -353,9 +353,11 @@ const itemsUntuk = req => req.user && req.user.role === 'kasir' ? T().items.map(
 app.get('/api/items', (req, res) => res.json(itemsUntuk(req)));
 
 const normNama = x => String(x).toLowerCase().replace(/\s+/g, ' ').trim();
+// Tanggal kedaluwarsa terdekat (YYYY-MM-DD), kosong kalau tidak diisi / tidak valid
+function tglValid(x){const m=String(x||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);if(!m)return '';const d=new Date(Date.UTC(+m[1],+m[2]-1,+m[3]));return d.getUTCFullYear()===+m[1]&&d.getUTCMonth()===+m[2]-1&&d.getUTCDate()===+m[3]&&+m[1]>=2000&&+m[1]<=2100?m[0]:''}
 function clean(b){
   const n=v=>Math.max(0,+v||0), t=v=>String(v==null?'':v).trim();
-  const o={nama:t(b.nama),satuan:t(b.satuan)||'pcs',isi:n(b.isi),beliDus:n(b.beliDus),beli:n(b.beli),jual:n(b.jual),jualDus:n(b.jualDus),stok:n(b.stok),gudang:n(b.gudang),min:n(b.min),kode:t(b.kode),kodeDus:t(b.kodeDus),kategori:t(b.kategori),besar:t(b.besar).slice(0,20)||(/rokok/i.test(t(b.kategori))?'slop':'dus')};
+  const o={nama:t(b.nama),satuan:t(b.satuan)||'pcs',isi:n(b.isi),beliDus:n(b.beliDus),beli:n(b.beli),jual:n(b.jual),jualDus:n(b.jualDus),stok:n(b.stok),gudang:n(b.gudang),min:n(b.min),kode:t(b.kode),kodeDus:t(b.kodeDus),kategori:t(b.kategori),besar:t(b.besar).slice(0,20)||(/rokok/i.test(t(b.kategori))?'slop':'dus'),exp:tglValid(t(b.exp))};
   // Harga grosir (per satuan kecil): beli minimal sekian, harga per satuan jadi lebih murah. Maks. 3 tingkat.
   o.grosir=(Array.isArray(b.grosir)?b.grosir:[]).map(g=>({min:n(g&&g.min),harga:n(g&&g.harga)})).filter(g=>g.min>1&&g.harga>0).sort((a,c)=>a.min-c.min).slice(0,3);
   o.stok+=o.gudang; delete o.gudang; // stok cuma satu (gudang lama ikut digabung)
@@ -428,6 +430,22 @@ app.post('/api/items/:id/move',(req,res)=>{
   try{ applyMove(req.body.type==='in'?'in':'out',it,req.body.unit==='dus'?'dus':'satuan',qty); }
   catch(e){ restore(sn); return res.status(400).json({error:e.message}); }
   catatStok(req,res,req.body.type==='in'?'Barang masuk':'Stok keluar (jual cepat)',rincian([{itemId:it.id,unit:req.body.unit==='dus'?'dus':'satuan',qty}]));
+  save(); res.json(it);
+});
+// Buang barang rusak / kedaluwarsa: stok berkurang, TIDAK dihitung penjualan. Nilai modalnya masuk laporan laba rugi sebagai kerugian.
+app.post('/api/items/:id/buang',(req,res)=>{
+  const it=T().items.find(i=>i.id===req.params.id);
+  if(!it) return res.status(404).json({error:'Barang tidak ada'});
+  const b=req.body||{}, unit=b.unit==='dus'?'dus':'satuan', qty=+b.qty;
+  if(!(qty>0)||qty>1e7) return res.status(400).json({error:'Jumlah tidak valid'});
+  if(unit==='dus'&&!(it.isi>0)) return res.status(400).json({error:it.nama+': isi per '+(it.besar||'dus')+' belum diisi'});
+  const base=Math.round((unit==='dus'?qty*it.isi:qty)*100)/100;
+  if(base>(+it.stok||0)) return res.status(400).json({error:'Stok '+it.nama+' cuma '+(+it.stok||0)+' '+it.satuan});
+  const alasan=String(b.alasan||'').trim().slice(0,100)||'rusak/kedaluwarsa';
+  it.stok=Math.round(((+it.stok||0)-base)*100)/100;
+  if(b.hapusExp) it.exp='';
+  T().tx.push({id:uid(),t:Date.now(),itemId:it.id,nama:it.nama,type:'buang',qty:base,jual:0,beli:+it.beli||0,alasan});
+  catatStok(req,res,'Barang dibuang',it.nama+' · '+base+' '+it.satuan+' · '+alasan+' · rugi modal Rp '+Math.round(base*(+it.beli||0))+' (stok jadi '+it.stok+')');
   save(); res.json(it);
 });
 app.post('/api/checkout',(req,res)=>{
@@ -543,7 +561,8 @@ app.get('/api/report', (req, res) => {
     hariIni: sum(out.filter(t => t.t >= start)),
     mingguIni: sum(out.filter(t => t.t >= week)),
     terlaris: Object.entries(top).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([nama, qty]) => ({ nama, qty })),
-    nilaiStok: T().items.reduce((a, i) => a + (+i.beli || 0) * Math.max(0, +i.stok || 0), 0)
+    nilaiStok: T().items.reduce((a, i) => a + (+i.beli || 0) * Math.max(0, +i.stok || 0), 0),
+    tanggal: tglWib(), utangSupplier: ringkasUtangSupplier()
   });
 });
 
@@ -665,7 +684,7 @@ app.get('/api/orders', (req, res) => res.json(T().orders.slice().reverse()));
 
 app.post('/api/orders', (req, res) => {
   const b = req.body;
-  if (!b.nama) return res.status(400).json({ error: 'Nama gudang / supplier wajib diisi' });
+  if (!String(b.nama || '').trim() && !b.kontakId) return res.status(400).json({ error: 'Nama gudang / supplier wajib diisi' });
   const lines = daftarObj(b.lines).map(l => {
     const it = T().items.find(i => i.id === l.itemId);
     if (!it || !(+l.qty > 0)) return null;
@@ -674,7 +693,10 @@ app.post('/api/orders', (req, res) => {
       harga: unit === 'dus' ? (it.beliDus || it.beli * it.isi) : it.beli };
   }).filter(Boolean);
   if (!lines.length) return res.status(400).json({ error: 'Pilih minimal 1 barang' });
-  const o = { id: uid(), t: Date.now(), nama: String(b.nama).trim(), catatan: b.catatan || '', lines, status: 'baru', gudang: true };
+  // Pesanan selalu terhubung ke data Supplier: pilih yang ada, atau dibuat otomatis dari nama yang ditulis
+  const sp = cariAtauBuatSupplier(b.kontakId, b.nama);
+  if (!sp) return res.status(400).json({ error: 'Nama gudang / supplier wajib diisi' });
+  const o = { id: uid(), t: Date.now(), nama: sp.nama, kontakId: sp.id, catatan: String(b.catatan || '').trim().slice(0, 150), lines, status: 'baru', gudang: true };
   T().orders.push(o); save(); res.json(o);
 });
 
@@ -687,11 +709,26 @@ app.post('/api/orders/:id/done', (req, res) => {
   for (const l of o.lines) {
     if (!T().items.find(i => i.id === l.itemId)) return res.status(400).json({ error: l.nama + ' sudah dihapus dari stok' });
   }
+  // Pembayaran ke supplier: lunas (default, sama seperti versi lama) atau utang/tempo (boleh dengan uang muka)
+  const b = req.body || {}, perkiraan = Math.round(o.lines.reduce((a, l) => a + (l.harga || 0) * l.qty, 0));
+  const total = b.total == null || b.total === '' ? perkiraan : Math.round(+b.total);
+  if (!(total >= 0) || total > 1e11) return res.status(400).json({ error: 'Total belanja tidak valid' });
+  let cara = b.bayar === 'utang' ? 'utang' : 'lunas', dibayar = cara === 'lunas' ? total : Math.max(0, Math.round(+b.dibayar || 0));
+  if (cara === 'utang' && dibayar > total) return res.status(400).json({ error: 'Uang muka tidak bisa lebih dari total belanja' });
+  if (cara === 'utang' && !(total > 0)) return res.status(400).json({ error: 'Isi total belanja dulu supaya utangnya tercatat' });
+  if (cara === 'utang' && dibayar === total) cara = 'lunas';
+  const tempo = tglValid(b.jatuhTempo);
+  let sp = null;
+  if (cara === 'utang') { sp = cariAtauBuatSupplier(o.kontakId, o.nama); if (!sp) return res.status(400).json({ error: 'Supplier pesanan ini tidak ditemukan' }); }
   const sn = snap();
   try { for (const l of o.lines) applyMove('in', T().items.find(i => i.id === l.itemId), l.unit || 'satuan', l.qty); }
   catch (e) { restore(sn); return res.status(400).json({ error: e.message }); }
-  o.status = 'selesai'; o.tglDatang = Date.now();
-  catatStok(req, res, 'Barang masuk', 'Pesanan dari ' + o.nama + ' datang · ' + rincian(o.lines));
+  o.status = 'selesai'; o.tglDatang = Date.now(); o.totalBeli = total; o.dibayar = dibayar; o.bayar = cara;
+  if (sp) {
+    o.kontakId = sp.id;
+    T().utangDagang.push({ id: uid(), t: o.tglDatang, kontakId: sp.id, jenis: 'utang', jumlah: total - dibayar, orderId: o.id, ket: 'Pesanan tgl ' + tglWib(o.t).split('-').reverse().join('/') + (dibayar ? ' · total Rp ' + total + ', DP Rp ' + dibayar : ''), ...(tempo ? { jatuhTempo: tempo } : {}), oleh: req.user.nama });
+  }
+  catatStok(req, res, 'Barang masuk', 'Pesanan dari ' + o.nama + ' datang · Rp ' + total + ' · ' + (cara === 'lunas' ? 'lunas' : 'utang Rp ' + (total - dibayar) + (tempo ? ' jatuh tempo ' + tempo : '')) + ' · ' + rincian(o.lines));
   save(); res.json(o);
 });
 
@@ -717,10 +754,22 @@ app.post('/api/kontak', (req, res) => {
   const k = { id: uid(), jenis: b.jenis === 'supplier' ? 'supplier' : 'pelanggan', nama: String(b.nama).trim(), hp: String(b.hp || '').trim(), catatan: String(b.catatan || '').trim() };
   T().kontak.push(k); save(); res.json(k);
 });
+// Ubah nama / no. HP / catatan kontak
+app.put('/api/kontak/:id', (req, res) => {
+  const k = T().kontak.find(x => x.id === req.params.id);
+  if (!k) return res.status(404).json({ error: 'Kontak tidak ada' });
+  const b = req.body || {}, nama = String(b.nama ?? k.nama).trim().slice(0, 60);
+  if (!nama) return res.status(400).json({ error: 'Nama wajib diisi' });
+  if (T().kontak.some(x => x.id !== k.id && x.jenis === k.jenis && x.nama.toLowerCase() === nama.toLowerCase())) return res.status(400).json({ error: 'Nama itu sudah ada di daftar ' + k.jenis });
+  k.nama = nama; k.hp = String(b.hp ?? k.hp ?? '').trim().slice(0, 30); k.catatan = String(b.catatan ?? k.catatan ?? '').trim().slice(0, 150);
+  audit(T(), 'Ubah kontak', k.nama + ' (' + k.jenis + ')', req.user.nama); res.locals.sudahDicatat = true;
+  save(); res.json(k);
+});
 app.delete('/api/kontak/:id', (req, res) => {
   const k = T().kontak.find(x => x.id === req.params.id);
   if (!k) return res.status(404).json({ error: 'Kontak tidak ada' });
   if (k.jenis === 'pelanggan' && saldoKasbon(k.id) > 0) return res.status(400).json({ error: k.nama + ' masih punya kasbon. Lunasi dulu sebelum dihapus.' });
+  if (k.jenis === 'supplier' && saldoUtang(k.id) > 0) return res.status(400).json({ error: 'Masih ada utang ke ' + k.nama + '. Lunasi dulu sebelum dihapus.' });
   T().kontak = T().kontak.filter(x => x.id !== k.id);
   audit(T(), 'Hapus kontak', k.nama + ' (' + k.jenis + ')', req.user ? req.user.nama : ''); res.locals.sudahDicatat = true;
   save(); res.json({ ok: true });
@@ -795,36 +844,68 @@ app.get('/api/kas', (req, res) => {
   const masukTunai = sum(sm.filter(x => x.bayar === 'tunai'), x => x.total), masukQris = sum(sm.filter(x => x.bayar === 'qris'), x => x.total);
   const masukKasbon = sum(T().kasbon.filter(k => k.jenis === 'bayar' && !k.batal && k.t >= mulai), k => k.jumlah), kasbonBaru = sum(sm.filter(x => x.bayar === 'kasbon'), x => x.total);
   const keluarPengeluaran = sum(T().expenses.filter(x => x.t >= mulai), x => x.jumlah);
-  const keluarPembelian = sum(T().orders.filter(o => o.status === 'selesai' && (o.tglDatang || 0) >= mulai), o => sum(o.lines, l => (l.harga || 0) * l.qty));
-  res.json({ masukTunai, masukQris, masukKasbon, kasbonBaru, keluarPengeluaran, keluarPembelian, bersih: masukTunai + masukQris + masukKasbon - keluarPengeluaran - keluarPembelian });
+  // Pembelian ke gudang: yang dibayar saat barang datang (lunas / uang muka). Yang diutang baru dihitung keluar saat dibayar ke supplier.
+  const keluarPembelian = sum(T().orders.filter(o => o.status === 'selesai' && (o.tglDatang || 0) >= mulai), o => o.dibayar != null ? o.dibayar : sum(o.lines, l => (l.harga || 0) * l.qty));
+  const keluarBayarSupplier = sum(T().utangDagang.filter(k => k.jenis === 'bayar' && !k.batal && k.t >= mulai), k => k.jumlah);
+  const utangSupplier = T().kontak.filter(k => k.jenis === 'supplier').reduce((a, k) => a + Math.max(0, saldoUtang(k.id)), 0);
+  res.json({ masukTunai, masukQris, masukKasbon, kasbonBaru, keluarPengeluaran, keluarPembelian, keluarBayarSupplier, utangSupplier, bersih: masukTunai + masukQris + masukKasbon - keluarPengeluaran - keluarPembelian - keluarBayarSupplier });
 });
 
-// ---- Laporan per bulan (harian) atau per tahun (bulanan), zona waktu WIB ----
+// ---- Laporan per minggu / bulan (harian) atau per tahun (bulanan), zona waktu WIB ----
 const BLN_PANJANG = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+const HARI_PENDEK = ['Min','Sen','Sel','Rab','Kam','Jum','Sab'];
 app.get('/api/laporan', (req, res) => {
-  const q = req.query || {}, mode = q.mode === 'tahun' ? 'tahun' : 'bulan';
+  const q = req.query || {}, mode = ['tahun', 'minggu'].includes(q.mode) ? q.mode : 'bulan';
   const y = Math.min(Math.max(parseInt(q.tahun) || new Date().getUTCFullYear(), 2000), 2100), m = Math.min(Math.max(parseInt(q.bulan) || 1, 1), 12);
-  const mulai = (mode === 'tahun' ? Date.UTC(y, 0, 1) : Date.UTC(y, m - 1, 1)) - OFFH, akhir = (mode === 'tahun' ? Date.UTC(y + 1, 0, 1) : Date.UTC(y, m, 1)) - OFFH;
-  const dalam = t => t >= mulai && t < akhir, kunci = t => new Date(t + OFFH).toISOString().slice(0, mode === 'tahun' ? 7 : 10), p2 = n => String(n).padStart(2, '0');
-  const rows = [], idx = {}, jml = mode === 'tahun' ? 12 : new Date(Date.UTC(y, m, 0)).getUTCDate();
-  for (let i = 1; i <= jml; i++) {
-    const k = mode === 'tahun' ? y + '-' + p2(i) : y + '-' + p2(m) + '-' + p2(i);
-    const r = { key: k, label: mode === 'tahun' ? BLN_PANJANG[i - 1].slice(0, 3) : String(i), omzet: 0, untung: 0, transaksi: 0, terjual: 0 };
-    rows.push(r); idx[k] = r;
+  const p2 = n => String(n).padStart(2, '0'), tglUtc = ms => new Date(ms).toISOString().slice(0, 10);
+  let mulai, akhir, judul;
+  const rows = [], idx = {};
+  const baris = (k, label) => { const r = { key: k, label, omzet: 0, untung: 0, transaksi: 0, terjual: 0 }; rows.push(r); idx[k] = r; };
+  if (mode === 'minggu') {
+    // Minggu Senin–Minggu. Tanggal mulai dari ?mulai=YYYY-MM-DD (dibulatkan ke Senin), kalau kosong minggu ini.
+    const tg = tglValid(q.mulai) || tglWib(), d0 = Date.UTC(+tg.slice(0, 4), +tg.slice(5, 7) - 1, +tg.slice(8, 10)), senin = d0 - ((new Date(d0).getUTCDay() + 6) % 7) * 864e5;
+    mulai = senin - OFFH; akhir = mulai + 7 * 864e5;
+    for (let i = 0; i < 7; i++) { const d = new Date(senin + i * 864e5); baris(tglUtc(d.getTime()), HARI_PENDEK[d.getUTCDay()] + ' ' + d.getUTCDate()); }
+    const fmt = ms => { const d = new Date(ms); return d.getUTCDate() + ' ' + BLN_PANJANG[d.getUTCMonth()].slice(0, 3) + ' ' + d.getUTCFullYear(); };
+    judul = 'Minggu ' + fmt(senin) + ' – ' + fmt(senin + 6 * 864e5);
+  } else if (mode === 'tahun') {
+    mulai = Date.UTC(y, 0, 1) - OFFH; akhir = Date.UTC(y + 1, 0, 1) - OFFH; judul = 'Tahun ' + y;
+    for (let i = 1; i <= 12; i++) baris(y + '-' + p2(i), BLN_PANJANG[i - 1].slice(0, 3));
+  } else {
+    mulai = Date.UTC(y, m - 1, 1) - OFFH; akhir = Date.UTC(y, m, 1) - OFFH; judul = BLN_PANJANG[m - 1] + ' ' + y;
+    const jml = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    for (let i = 1; i <= jml; i++) baris(y + '-' + p2(m) + '-' + p2(i), String(i));
   }
-  const total = { omzet: 0, untung: 0, transaksi: 0, terjual: 0, tunai: 0, qris: 0, kasbon: 0, pelunasan: 0, pengeluaran: 0 }, laris = {};
+  const dalam = t => t >= mulai && t < akhir, kunci = t => new Date(t + OFFH).toISOString().slice(0, mode === 'tahun' ? 7 : 10);
+  const total = { omzet: 0, untung: 0, transaksi: 0, terjual: 0, tunai: 0, qris: 0, kasbon: 0, pelunasan: 0, pengeluaran: 0, diskon: 0, dibuang: 0, tanpaModal: 0 };
+  const laris = {}, perKat = {}, katItem = new Map(T().items.map(i => [i.id, i.kategori || '']));
   for (const t of T().tx) {
-    if (t.type !== 'out' || t.batal || !dalam(t.t)) continue;
+    if (t.batal || !dalam(t.t)) continue;
+    if (t.type === 'buang') { total.dibuang += (+t.beli || 0) * t.qty; continue; }
+    if (t.type !== 'out') continue;
     const r = idx[kunci(t.t)], o = t.jual * t.qty, u = (t.jual - t.beli) * t.qty;
-    r.omzet += o; r.untung += u; r.terjual += t.qty; total.omzet += o; total.untung += u; total.terjual += t.qty; laris[t.nama] = (laris[t.nama] || 0) + t.qty;
+    if (r) { r.omzet += o; r.untung += u; r.terjual += t.qty; }
+    total.omzet += o; total.untung += u; total.terjual += t.qty; if (!(+t.beli > 0)) total.tanpaModal++;
+    const L = laris[t.itemId || t.nama] || (laris[t.itemId || t.nama] = { nama: t.nama, qty: 0, omzet: 0, untung: 0 });
+    L.qty += t.qty; L.omzet += o; L.untung += u; L.nama = t.nama;
+    const kn = katItem.has(t.itemId) ? (katItem.get(t.itemId) || 'Tanpa kategori') : 'Barang sudah dihapus';
+    const K = perKat[kn] || (perKat[kn] = { nama: kn, qty: 0, omzet: 0, untung: 0 }); K.qty += t.qty; K.omzet += o; K.untung += u;
   }
-  for (const s of T().sales) { if (s.batal || !dalam(s.t)) continue; idx[kunci(s.t)].transaksi++; total.transaksi++; total[['qris', 'kasbon'].includes(s.bayar) ? s.bayar : 'tunai'] += s.total; }
+  for (const s of T().sales) { if (s.batal || !dalam(s.t)) continue; const r = idx[kunci(s.t)]; if (r) r.transaksi++; total.transaksi++; total[['qris', 'kasbon'].includes(s.bayar) ? s.bayar : 'tunai'] += s.total; total.diskon += +s.diskon || 0; }
   for (const k of T().kasbon) if (k.jenis === 'bayar' && !k.batal && dalam(k.t)) total.pelunasan += k.jumlah;
-  for (const e of T().expenses) if (dalam(e.t)) total.pengeluaran += e.jumlah;
-  rows.forEach(r => { r.omzet = Math.round(r.omzet); r.untung = Math.round(r.untung); });
-  total.omzet = Math.round(total.omzet); total.untung = Math.round(total.untung);
-  res.json({ mode, tahun: y, bulan: m, judul: mode === 'tahun' ? 'Tahun ' + y : BLN_PANJANG[m - 1] + ' ' + y, rows, total,
-    terlaris: Object.entries(laris).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([nama, qty]) => ({ nama, qty })) });
+  const pengKat = {};
+  for (const e of T().expenses) if (dalam(e.t)) { total.pengeluaran += e.jumlah; const kn = e.kategori || 'Lain-lain'; pengKat[kn] = (pengKat[kn] || 0) + e.jumlah; }
+  const bulat = o => { for (const k of ['omzet', 'untung']) o[k] = Math.round(o[k]); o.qty != null && (o.qty = Math.round(o.qty * 100) / 100); return o; };
+  rows.forEach(bulat); bulat(total); total.dibuang = Math.round(total.dibuang);
+  // Laba rugi: penjualan − modal barang terjual = laba kotor; − pengeluaran toko − barang dibuang = laba bersih
+  const labaRugi = { penjualanKotor: total.omzet + total.diskon, diskon: total.diskon, penjualan: total.omzet, modal: total.omzet - total.untung, labaKotor: total.untung,
+    pengeluaran: Object.entries(pengKat).sort((a, b) => b[1] - a[1]).map(([nama, jumlah]) => ({ nama, jumlah })), totalPengeluaran: total.pengeluaran, dibuang: total.dibuang,
+    labaBersih: total.untung - total.pengeluaran - total.dibuang };
+  const L = Object.values(laris).map(bulat);
+  res.json({ mode, tahun: y, bulan: m, mulai: tglUtc(mulai + OFFH), judul, rows, total, labaRugi,
+    terlaris: L.slice().sort((a, b) => b.qty - a.qty || b.omzet - a.omzet).slice(0, 10),
+    palingUntung: L.slice().sort((a, b) => b.untung - a.untung).slice(0, 10),
+    perKategori: Object.values(perKat).map(bulat).sort((a, b) => b.omzet - a.omzet) });
 });
 
 // ---- Kasbon (hutang pelanggan) ----
@@ -863,6 +944,73 @@ app.post('/api/kasbon/entri/:id/batal', (req, res) => {
   const p = pelanggan(e.kontakId);
   audit(T(), 'Catatan kasbon dibatalkan', (p ? p.nama : '-') + ' · ' + (e.jenis === 'bayar' ? 'pembayaran' : 'kasbon') + ' Rp ' + e.jumlah, req.user.nama); res.locals.sudahDicatat = true;
   save(); res.json({ ok: true });
+});
+
+// ---- Utang dagang (utang warung ke supplier) ----
+// Ringkasan untuk Beranda: total utang, dan berapa supplier yang jatuh temponya lewat / 3 hari lagi
+function ringkasUtangSupplier() {
+  const h = tglWib(), batas = tglWib(Date.now() + 3 * 864e5);
+  let total = 0, telat = 0, segera = 0;
+  for (const k of T().kontak) if (k.jenis === 'supplier') { const sd = saldoUtang(k.id); if (sd <= 0) continue; total += sd; const tp = rincianUtang(k.id).tempo; if (tp && tp < h) telat++; else if (tp && tp <= batas) segera++; }
+  return { total, telat, segera };
+}
+// Catatan per supplier: 'utang' (dari pesanan yang dibayar tempo / catatan manual) dan 'bayar' (pelunasan / cicilan). Saldo = utang - bayar.
+const supplier = id => T().kontak.find(k => k.jenis === 'supplier' && k.id === id);
+function cariAtauBuatSupplier(id, nama) {
+  let sp = id && supplier(id);
+  const nm = String(nama || '').trim().slice(0, 60);
+  if (!sp && nm) sp = T().kontak.find(k => k.jenis === 'supplier' && k.nama.toLowerCase() === nm.toLowerCase());
+  if (!sp && nm) { sp = { id: uid(), jenis: 'supplier', nama: nm, hp: '', catatan: '' }; T().kontak.push(sp); }
+  return sp || null;
+}
+const saldoUtang = id => Math.round(T().utangDagang.filter(k => k.kontakId === id && !k.batal).reduce((a, k) => a + (k.jenis === 'bayar' ? -k.jumlah : k.jumlah), 0));
+// Utang yang belum lunas, per catatan: pembayaran dipakai untuk melunasi utang paling lama dulu.
+// Hasilnya dipakai untuk tahu jatuh tempo terdekat yang masih ada sisanya.
+function rincianUtang(id) {
+  const e = T().utangDagang.filter(k => k.kontakId === id && !k.batal);
+  let bayar = e.filter(k => k.jenis === 'bayar').reduce((a, k) => a + k.jumlah, 0);
+  const sisa = [];
+  for (const u of e.filter(k => k.jenis === 'utang')) { const pakai = Math.min(bayar, u.jumlah); bayar -= pakai; if (u.jumlah - pakai > 0) sisa.push({ id: u.id, t: u.t, sisa: u.jumlah - pakai, jatuhTempo: u.jatuhTempo || '', ket: u.ket }); }
+  const tempo = sisa.map(x => x.jatuhTempo).filter(Boolean).sort()[0] || '';
+  return { sisa, tempo };
+}
+function ringkasSupplier(k) {
+  const e = T().utangDagang.filter(x => x.kontakId === k.id && !x.batal), r = rincianUtang(k.id);
+  return { id: k.id, nama: k.nama, hp: k.hp, catatan: k.catatan, saldo: saldoUtang(k.id), jatuhTempo: r.tempo, terakhir: e.length ? e[e.length - 1].t : 0,
+    pesanan: T().orders.filter(o => o.kontakId === k.id).length };
+}
+app.get('/api/supplier', (req, res) => {
+  const daftar = T().kontak.filter(k => k.jenis === 'supplier').map(ringkasSupplier)
+    .sort((a, b) => (b.saldo > 0) - (a.saldo > 0) || (a.jatuhTempo || '9') .localeCompare(b.jatuhTempo || '9') || b.saldo - a.saldo || a.nama.localeCompare(b.nama));
+  res.json({ supplier: daftar, total: daftar.reduce((a, p) => a + Math.max(0, p.saldo), 0), hariIni: tglWib() });
+});
+app.get('/api/supplier/:id', (req, res) => {
+  const k = supplier(req.params.id); if (!k) return res.status(404).json({ error: 'Supplier tidak ada' });
+  res.json({ supplier: ringkasSupplier(k), belumLunas: rincianUtang(k.id).sisa, riwayat: T().utangDagang.filter(x => x.kontakId === k.id).slice(-300).reverse(),
+    pesanan: T().orders.filter(o => o.kontakId === k.id || (!o.kontakId && String(o.nama || '').toLowerCase() === k.nama.toLowerCase())).slice(-30).reverse(), hariIni: tglWib() });
+});
+function catatUtang(req, res, jenis) {
+  const k = supplier(req.params.id); if (!k) return res.status(404).json({ error: 'Supplier tidak ada' });
+  const b = req.body || {}, jumlah = Math.round(+b.jumlah), ket = String(b.ket || '').trim().slice(0, 100);
+  if (!(jumlah > 0) || jumlah > 1e11) return res.status(400).json({ error: 'Jumlah harus lebih dari 0' });
+  const saldo = saldoUtang(k.id);
+  if (jenis === 'bayar' && jumlah > saldo) return res.status(400).json({ error: 'Pembayaran lebih besar dari sisa utang (Rp ' + saldo.toLocaleString('id-ID') + ')' });
+  const via = jenis === 'bayar' ? (b.via === 'transfer' ? 'transfer' : 'tunai') : '';
+  const tempo = jenis === 'utang' ? tglValid(b.jatuhTempo) : '';
+  T().utangDagang.push({ id: uid(), t: Date.now(), kontakId: k.id, jenis, jumlah, ...(via ? { via } : {}), ...(tempo ? { jatuhTempo: tempo } : {}), ket, oleh: req.user.nama });
+  audit(T(), jenis === 'bayar' ? 'Bayar utang supplier' : 'Utang supplier dicatat', k.nama + ' · Rp ' + jumlah + (via ? ' (' + via + ')' : '') + (tempo ? ' · jatuh tempo ' + tempo : '') + (ket ? ' · ' + ket : '') + ' · sisa utang Rp ' + saldoUtang(k.id), req.user.nama); res.locals.sudahDicatat = true;
+  save(); res.json({ ok: true, saldo: saldoUtang(k.id) });
+}
+app.post('/api/supplier/:id/bayar', (req, res) => catatUtang(req, res, 'bayar'));
+app.post('/api/supplier/:id/utang', (req, res) => catatUtang(req, res, 'utang'));
+app.post('/api/supplier/entri/:id/batal', (req, res) => {
+  const e = T().utangDagang.find(k => k.id === req.params.id); if (!e) return res.status(404).json({ error: 'Catatan tidak ada' });
+  if (e.batal) return res.status(400).json({ error: 'Sudah dibatalkan' });
+  if (e.jenis === 'utang' && saldoUtang(e.kontakId) - e.jumlah < 0) return res.status(400).json({ error: 'Utang ini sudah (sebagian) dibayar. Batalkan dulu pembayarannya.' });
+  e.batal = { t: Date.now(), oleh: req.user.nama };
+  const k = supplier(e.kontakId);
+  audit(T(), 'Catatan utang supplier dibatalkan', (k ? k.nama : '-') + ' · ' + (e.jenis === 'bayar' ? 'pembayaran' : 'utang') + ' Rp ' + e.jumlah + (e.orderId ? ' (dari pesanan)' : ''), req.user.nama); res.locals.sudahDicatat = true;
+  save(); res.json({ ok: true, saldo: saldoUtang(e.kontakId) });
 });
 
 // ---- Tutup kasir: cocokkan uang di laci dengan catatan aplikasi ----

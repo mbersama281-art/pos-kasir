@@ -204,7 +204,7 @@ function izin(u, req) {
   const k = req.method + ' ' + req.path.replace(/\/(?=[a-z0-9]*\d)[a-z0-9]{8,}/g, '/:id');
   if (k.startsWith('POST /auth/') || k === 'GET /auth/me') return true;
   if (u.role === 'admin') return !k.includes(' /users') && !k.includes(' /pendaftaran') && k !== 'GET /backup' && !k.includes(' /pulihkan') && !k.includes(' /cadangan') && !k.includes(' /hapus-transaksi');
-  return ['GET /items', 'GET /kategori', 'GET /sales', 'GET /profil', 'GET /qris', 'POST /scan', 'GET /kasbon', 'GET /kasbon/:id', 'POST /kasbon/:id/bayar', 'GET /tutup-kasir', 'POST /tutup-kasir'].includes(k) || (k === 'POST /checkout' && !(req.body && req.body.type === 'in'));
+  return ['GET /items', 'POST /items/:id/ketengan', 'GET /kategori', 'GET /sales', 'GET /profil', 'GET /qris', 'POST /scan', 'GET /kasbon', 'GET /kasbon/:id', 'POST /kasbon/:id/bayar', 'GET /tutup-kasir', 'POST /tutup-kasir'].includes(k) || (k === 'POST /checkout' && !(req.body && req.body.type === 'in'));
 }
 // Catatan aktivitas per warung
 function audit(t, aksi, detail, oleh) { if (!t) return; t.audit.push({ t: Date.now(), aksi, detail: String(detail || '').slice(0, 200), oleh: String(oleh || '').slice(0, 40) }); if (t.audit.length > 10000) t.audit.splice(0, t.audit.length - 10000); }
@@ -450,6 +450,20 @@ app.post('/api/items/:id/move',(req,res)=>{
   try{ applyMove(req.body.type==='in'?'in':'out',it,req.body.unit==='dus'?'dus':'satuan',qty); }
   catch(e){ restore(sn); return res.status(400).json({error:e.message}); }
   catatStok(req,res,req.body.type==='in'?'Barang masuk':'Stok keluar (jual cepat)',rincian([{itemId:it.id,unit:req.body.unit==='dus'?'dus':'satuan',qty}]));
+  save(); res.json(it);
+});
+// Atur jual ketengan langsung dari Kasir (isi batang per bungkus + harga per batang).
+// Kasir boleh mengatur pertama kali (supaya bisa langsung jualan); mengubah yang sudah ada hanya pemilik/admin.
+app.post('/api/items/:id/ketengan',(req,res)=>{
+  const it=T().items.find(i=>i.id===req.params.id);
+  if(!it) return res.status(404).json({error:'Barang tidak ada'});
+  if(req.user.role==='kasir'&&it.ecer>0) return res.status(403).json({error:'Harga ketengan sudah diatur. Minta pemilik untuk mengubahnya.'});
+  const b=req.body||{}, ecer=Math.round(+b.ecer||0), jualEcer=Math.round(+b.jualEcer||0);
+  if(!(ecer>=2&&ecer<=1000)) return res.status(400).json({error:'Isi per '+it.satuan+' harus 2 atau lebih'});
+  if(!(jualEcer>0&&jualEcer<1e7)) return res.status(400).json({error:'Isi harga per batang'});
+  const lama=it.ecer>0?it.ecer+' / Rp '+it.jualEcer:'belum ada';
+  Object.assign(it,{ecer,jualEcer,ecerNama:String(b.ecerNama||it.ecerNama||'batang').trim().slice(0,15)||'batang'}); rapiStok(it);
+  catatStok(req,res,'Atur jual ketengan',it.nama+' · 1 '+it.satuan+' = '+ecer+' '+it.ecerNama+' · Rp '+jualEcer+'/'+it.ecerNama+' (sebelumnya '+lama+')');
   save(); res.json(it);
 });
 // Buang barang rusak / kedaluwarsa: stok berkurang, TIDAK dihitung penjualan. Nilai modalnya masuk laporan laba rugi sebagai kerugian.

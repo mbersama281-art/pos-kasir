@@ -362,6 +362,10 @@ function clean(b){
   o.grosir=(Array.isArray(b.grosir)?b.grosir:[]).map(g=>({min:n(g&&g.min),harga:n(g&&g.harga)})).filter(g=>g.min>1&&g.harga>0).sort((a,c)=>a.min-c.min).slice(0,3);
   o.stok+=o.gudang; delete o.gudang; // stok cuma satu (gudang lama ikut digabung)
   if(o.isi<=0){o.isi=0;o.beliDus=0;o.jualDus=0;o.kodeDus='';}
+  // Jual ketengan: 1 satuan kecil (mis. 1 bungkus rokok) isi sekian batang, dijual per batang dengan harga sendiri.
+  o.ecer=Math.min(Math.round(n(b.ecer)),1000);o.jualEcer=n(b.jualEcer);o.ecerNama=t(b.ecerNama).slice(0,15)||'batang';
+  if(o.ecer<2){o.ecer=0;o.jualEcer=0;o.ecerNama='';}
+  else o.stok=Math.round(o.stok*o.ecer)/o.ecer;
   if(/rokok/i.test(o.kategori))o.besar='slop'; // rokok selalu per slop
   else if(o.beliDus&&!o.beli)o.beli=o.beliDus/o.isi;
   return o;
@@ -389,7 +393,7 @@ app.put('/api/items/:id',(req,res)=>{
   const e=kodeError(o,it.id); if(e) return res.status(400).json({error:e});
   if(T().items.some(i=>i.id!==it.id&&normNama(i.nama)===normNama(o.nama))) return res.status(400).json({error:'Barang bernama "'+o.nama+'" sudah ada. Nama barang harus unik.'});
   const stokLama=it.stok; Object.assign(it,o);
-  catatStok(req,res,'Ubah barang',o.nama+(stokLama!==o.stok?' · stok diubah manual '+stokLama+' → '+o.stok+' '+o.satuan:''));
+  catatStok(req,res,'Ubah barang',o.nama+(stokLama!==o.stok?' · stok diubah manual '+teksStok({...it,stok:stokLama})+' → '+teksStok(it):''));
   save(); res.json(it);
 });
 app.delete('/api/items/:id',(req,res)=>{
@@ -403,22 +407,38 @@ function snap(){return {s:T().items.map(i=>[i.id,i.stok]),t:T().tx.length}}
 function restore(x){x.s.forEach(([id,st])=>{const i=T().items.find(z=>z.id===id);if(i)i.stok=st});T().tx.length=x.t}
 // Catat perubahan stok ke Riwayat Aktivitas dengan rincian barangnya (menggantikan catatan otomatis yang kurang rinci).
 function catatStok(req,res,aksi,detail){audit(T(),aksi,detail,req.user?req.user.nama:'');res.locals.sudahDicatat=true}
-const rincian=(lines)=>lines.map(l=>{const it=T().items.find(i=>i.id===l.itemId)||{};return l.qty+' '+(l.unit==='dus'?(l.besar||it.besar||'dus'):(it.satuan||l.satuan||''))+' '+(it.nama||l.nama||'')+(it.id?' (stok jadi '+it.stok+')':'')}).join(', ');
-// Harga jual per unit baris: per kemasan besar, atau per satuan kecil (pakai harga grosir kalau jumlahnya cukup)
+const rincian=(lines)=>lines.map(l=>{const it=T().items.find(i=>i.id===l.itemId)||{};return l.qty+' '+(l.unit==='dus'?(l.besar||it.besar||'dus'):l.unit==='ecer'?(it.ecerNama||l.ecerNama||'batang'):(it.satuan||l.satuan||''))+' '+(it.nama||l.nama||'')+(it.id?' (stok jadi '+teksStok(it)+')':'')}).join(', ');
+// Unit baris: 'dus' (kemasan besar), 'satuan' (satuan kecil), atau 'ecer' (ketengan, mis. per batang)
+const unitValid=u=>u==='dus'||u==='ecer'?u:'satuan';
+// Jumlah dalam satuan kecil (stok selalu disimpan dalam satuan kecil; 1 batang = 1/isi bungkus)
+function baseQty(it,unit,qty){return unit==='dus'?qty*it.isi:unit==='ecer'?qty/it.ecer:qty}
+// Rapikan stok: barang ketengan dibulatkan ke batang terdekat, lainnya ke 2 angka desimal (hindari 0.30000000004)
+function rapiStok(it){it.stok=it.ecer>0?Math.round((+it.stok||0)*it.ecer)/it.ecer:Math.round((+it.stok||0)*100)/100}
+// Stok untuk dibaca orang: "12 bungkus 5 batang"
+function teksStok(it){const st=+it.stok||0;if(!(it.ecer>0))return st+' '+it.satuan;const neg=st<0,a=Math.abs(st),w=Math.floor(a+1e-9),r=Math.round((a-w)*it.ecer);return (neg?'-':'')+w+' '+it.satuan+(r?' '+r+' '+(it.ecerNama||'batang'):'')}
+function cekUnit(it,unit){
+  if(unit==='dus'&&!(it.isi>0)) return it.nama+': isi per '+(it.besar||'dus')+' belum diisi';
+  if(unit==='ecer'&&!(it.ecer>0)) return it.nama+' belum diatur untuk dijual ketengan (isi per '+it.satuan+' belum diisi)';
+  return '';
+}
+// Harga jual per unit baris: per kemasan besar, per ketengan, atau per satuan kecil (pakai harga grosir kalau jumlahnya cukup)
 function hargaJual(it,unit,qty){
   if(unit==='dus') return it.jualDus||it.jual*it.isi;
+  if(unit==='ecer') return it.jualEcer||Math.ceil((+it.jual||0)/it.ecer);
   let h=it.jual; for(const g of (it.grosir||[])) if(qty>=g.min&&g.harga<h) h=g.harga;
   return h;
 }
 // Stok cuma satu, disimpan dalam satuan kecil. Jual/masuk per dus = isi x satuan.
 function applyMove(type,it,unit,qty,saleId,t,bolehMinus){
-  if(unit==='dus'&&!(it.isi>0)) throw new Error(it.nama+': isi per '+(it.besar||'dus')+' belum diisi');
-  const base=unit==='dus'?qty*it.isi:qty;
+  const err=cekUnit(it,unit); if(err) throw new Error(err);
+  const base=baseQty(it,unit,qty);
   if(type==='out'){
-    if(base>it.stok&&!bolehMinus) throw new Error('Stok '+it.nama+' kurang (sisa '+it.stok+' '+it.satuan+')');
+    if(base>it.stok+1e-9&&!bolehMinus) throw new Error('Stok '+it.nama+' kurang (sisa '+teksStok(it)+')');
     it.stok-=base;
   } else it.stok+=base;
-  const jual=unit==='dus'?hargaJual(it,'dus',qty)/it.isi:hargaJual(it,'satuan',qty);
+  rapiStok(it);
+  // harga disimpan per satuan kecil, supaya omzet = jual × qty dan untung = (jual − modal) × qty tetap benar
+  const jual=unit==='dus'?hargaJual(it,'dus',qty)/it.isi:unit==='ecer'?hargaJual(it,'ecer',qty)*it.ecer:hargaJual(it,'satuan',qty);
   T().tx.push({id:uid(),t:t||Date.now(),itemId:it.id,nama:it.nama,type,qty:base,jual,beli:it.beli,...(saleId?{saleId}:{})});
 }
 app.post('/api/items/:id/move',(req,res)=>{
@@ -440,12 +460,12 @@ app.post('/api/items/:id/buang',(req,res)=>{
   if(!(qty>0)||qty>1e7) return res.status(400).json({error:'Jumlah tidak valid'});
   if(unit==='dus'&&!(it.isi>0)) return res.status(400).json({error:it.nama+': isi per '+(it.besar||'dus')+' belum diisi'});
   const base=Math.round((unit==='dus'?qty*it.isi:qty)*100)/100;
-  if(base>(+it.stok||0)) return res.status(400).json({error:'Stok '+it.nama+' cuma '+(+it.stok||0)+' '+it.satuan});
+  if(base>(+it.stok||0)) return res.status(400).json({error:'Stok '+it.nama+' cuma '+teksStok(it)});
   const alasan=String(b.alasan||'').trim().slice(0,100)||'rusak/kedaluwarsa';
-  it.stok=Math.round(((+it.stok||0)-base)*100)/100;
+  it.stok=(+it.stok||0)-base;rapiStok(it);
   if(b.hapusExp) it.exp='';
   T().tx.push({id:uid(),t:Date.now(),itemId:it.id,nama:it.nama,type:'buang',qty:base,jual:0,beli:+it.beli||0,alasan});
-  catatStok(req,res,'Barang dibuang',it.nama+' · '+base+' '+it.satuan+' · '+alasan+' · rugi modal Rp '+Math.round(base*(+it.beli||0))+' (stok jadi '+it.stok+')');
+  catatStok(req,res,'Barang dibuang',it.nama+' · '+base+' '+it.satuan+' · '+alasan+' · rugi modal Rp '+Math.round(base*(+it.beli||0))+' (stok jadi '+teksStok(it)+')');
   save(); res.json(it);
 });
 app.post('/api/checkout',(req,res)=>{
@@ -456,12 +476,13 @@ app.post('/api/checkout',(req,res)=>{
     const ada=type==='out'?T().sales.find(x=>x.kunci===kunci):(T().masukKunci||[]).includes(kunci);
     if(ada){res.locals.sudahDicatat=true;return res.json({ok:true,duplikat:true,total:ada.total||0,bayar:ada.bayar,terdeteksi:!!ada.qrisId,sale:type==='out'?ada:null});}
   }
-  const lines=daftarObj(req.body.lines).map(l=>({itemId:l.itemId,unit:l.unit==='dus'?'dus':'satuan',qty:+l.qty})).filter(l=>l.qty>0);
+  const lines=daftarObj(req.body.lines).map(l=>({itemId:l.itemId,unit:unitValid(l.unit),qty:+l.qty})).filter(l=>l.qty>0&&l.qty<=1e7);
   if(!lines.length) return res.status(400).json({error:'Daftar kosong'});
   for(const l of lines){
     const it=T().items.find(i=>i.id===l.itemId);
     if(!it) return res.status(400).json({error:'Ada barang yang sudah dihapus'});
-    if(l.unit==='dus'&&!(it.isi>0)) return res.status(400).json({error:it.nama+': isi per '+(it.besar||'dus')+' belum diisi'});
+    const err=cekUnit(it,l.unit); if(err) return res.status(400).json({error:err});
+    if(l.unit==='ecer'&&l.qty!==Math.floor(l.qty)) return res.status(400).json({error:it.nama+': jumlah '+(it.ecerNama||'batang')+' harus angka bulat'});
   }
   let total=0; const bayar=['qris','kasbon'].includes(req.body.bayar)?req.body.bayar:'tunai';
   // Kasbon: wajib ada nama pelanggan; kalau belum ada di daftar Pelanggan, dibuat otomatis
@@ -485,7 +506,7 @@ app.post('/api/checkout',(req,res)=>{
   catch(e){ restore(sn); return res.status(400).json({error:e.message}); }
   if(pelBaru){pel={id:uid(),jenis:'pelanggan',nama:pelBaru,hp:'',catatan:''};T().kontak.push(pel);}
   if(type==='out'){
-    const sl=lines.map(l=>{const it=T().items.find(i=>i.id===l.itemId);const harga=hargaJual(it,l.unit,l.qty);total+=harga*l.qty;return{itemId:it.id,nama:it.nama,unit:l.unit,satuan:it.satuan,besar:it.besar||'dus',qty:l.qty,base:l.unit==='dus'?l.qty*it.isi:l.qty,harga}});
+    const sl=lines.map(l=>{const it=T().items.find(i=>i.id===l.itemId);const harga=hargaJual(it,l.unit,l.qty);total+=harga*l.qty;return{itemId:it.id,nama:it.nama,unit:l.unit,satuan:it.satuan,besar:it.besar||'dus',...(l.unit==='ecer'?{ecerNama:it.ecerNama||'batang'}:{}),qty:l.qty,base:baseQty(it,l.unit,l.qty),harga}});
     if(diskon){
       // Diskon dibagi rata ke harga tiap barang, jadi omzet & untung di laporan otomatis sudah dikurangi diskon
       const f=(total-diskon)/total; T().tx.filter(x=>x.saleId===saleId).forEach(x=>{x.jual=x.jual*f});
@@ -520,13 +541,13 @@ app.post('/api/sales/:id/batal',(req,res)=>{
     const tx=txs.find(t=>t.itemId===l.itemId&&!t._pakai);
     const base=tx?tx.qty:(l.base!=null?l.base:(l.unit==='dus'?l.qty*(it.isi||0):l.qty));
     if(tx) tx._pakai=true;
-    it.stok+=base;
+    it.stok+=base; rapiStok(it);
   }
   txs.forEach(t=>{delete t._pakai;t.batal=true});
   s.batal={t:Date.now(),oleh:req.user?req.user.nama:'',alasan};
   T().kasbon.filter(k=>k.saleId===s.id&&!k.batal).forEach(k=>{k.batal={t:Date.now(),oleh:s.batal.oleh,alasan:'Penjualan dibatalkan'}});
   const nomor=s.no?'#'+s.no:'#'+s.id.slice(-6).toUpperCase();
-  audit(T(),'Transaksi dibatalkan','Struk '+nomor+' · '+jamWib(s.t)+' · Rp '+s.total+' · Alasan: '+(alasan||'-')+' · stok dikembalikan'+(hilang.length?' (kecuali barang terhapus: '+hilang.join(', ')+')':'')+' · '+s.lines.map(l=>l.qty+' '+(l.unit==='dus'?(l.besar||'dus'):l.satuan)+' '+l.nama).join(', '),req.user?req.user.nama:'');
+  audit(T(),'Transaksi dibatalkan','Struk '+nomor+' · '+jamWib(s.t)+' · Rp '+s.total+' · Alasan: '+(alasan||'-')+' · stok dikembalikan'+(hilang.length?' (kecuali barang terhapus: '+hilang.join(', ')+')':'')+' · '+s.lines.map(l=>l.qty+' '+(l.unit==='dus'?(l.besar||'dus'):l.unit==='ecer'?(l.ecerNama||'batang'):l.satuan)+' '+l.nama).join(', '),req.user?req.user.nama:'');
   res.locals.sudahDicatat=true;
   save(); res.json(s);
 });
@@ -855,11 +876,12 @@ app.get('/api/kas', (req, res) => {
 const BLN_PANJANG = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
 const HARI_PENDEK = ['Min','Sen','Sel','Rab','Kam','Jum','Sab'];
 app.get('/api/laporan', (req, res) => {
-  const q = req.query || {}, mode = ['tahun', 'minggu'].includes(q.mode) ? q.mode : 'bulan';
+  const q = req.query || {}, mode = ['tahun', 'minggu', 'rentang'].includes(q.mode) ? q.mode : 'bulan';
   const y = Math.min(Math.max(parseInt(q.tahun) || new Date().getUTCFullYear(), 2000), 2100), m = Math.min(Math.max(parseInt(q.bulan) || 1, 1), 12);
   const p2 = n => String(n).padStart(2, '0'), tglUtc = ms => new Date(ms).toISOString().slice(0, 10);
   let mulai, akhir, judul;
   const rows = [], idx = {};
+  let perBulan = mode === 'tahun';
   const baris = (k, label) => { const r = { key: k, label, omzet: 0, untung: 0, transaksi: 0, terjual: 0 }; rows.push(r); idx[k] = r; };
   if (mode === 'minggu') {
     // Minggu Senin–Minggu. Tanggal mulai dari ?mulai=YYYY-MM-DD (dibulatkan ke Senin), kalau kosong minggu ini.
@@ -868,6 +890,20 @@ app.get('/api/laporan', (req, res) => {
     for (let i = 0; i < 7; i++) { const d = new Date(senin + i * 864e5); baris(tglUtc(d.getTime()), HARI_PENDEK[d.getUTCDay()] + ' ' + d.getUTCDate()); }
     const fmt = ms => { const d = new Date(ms); return d.getUTCDate() + ' ' + BLN_PANJANG[d.getUTCMonth()].slice(0, 3) + ' ' + d.getUTCFullYear(); };
     judul = 'Minggu ' + fmt(senin) + ' – ' + fmt(senin + 6 * 864e5);
+  } else if (mode === 'rentang') {
+    // Rentang bebas: ?dari=YYYY-MM-DD&sampai=YYYY-MM-DD (maks. 5 tahun). Sampai 2 bulan dirinci per hari, lebih dari itu per bulan.
+    let dari = tglValid(q.dari), sampai = tglValid(q.sampai) || tglWib();
+    if (!dari) return res.status(400).json({ error: 'Pilih tanggal mulai dulu' });
+    if (dari > sampai) [dari, sampai] = [sampai, dari];
+    const ms = x => Date.UTC(+x.slice(0, 4), +x.slice(5, 7) - 1, +x.slice(8, 10)), d0 = ms(dari), d1 = ms(sampai);
+    if (d1 - d0 > 5 * 366 * 864e5) return res.status(400).json({ error: 'Rentang paling panjang 5 tahun' });
+    mulai = d0 - OFFH; akhir = d1 + 864e5 - OFFH;
+    const fmt = ms => { const d = new Date(ms); return d.getUTCDate() + ' ' + BLN_PANJANG[d.getUTCMonth()].slice(0, 3) + ' ' + d.getUTCFullYear(); };
+    judul = fmt(d0) + ' – ' + fmt(d1);
+    perBulan = d1 - d0 > 62 * 864e5;
+    if (perBulan) for (let a = new Date(d0); a.getTime() <= d1; a = new Date(Date.UTC(a.getUTCFullYear(), a.getUTCMonth() + 1, 1))) baris(a.getUTCFullYear() + '-' + p2(a.getUTCMonth() + 1), BLN_PANJANG[a.getUTCMonth()].slice(0, 3) + ' ' + String(a.getUTCFullYear()).slice(2));
+    else for (let a = d0; a <= d1; a += 864e5) { const d = new Date(a); baris(tglUtc(a), d.getUTCDate() + ' ' + BLN_PANJANG[d.getUTCMonth()].slice(0, 3)); }
+    q.dari = dari; q.sampai = sampai;
   } else if (mode === 'tahun') {
     mulai = Date.UTC(y, 0, 1) - OFFH; akhir = Date.UTC(y + 1, 0, 1) - OFFH; judul = 'Tahun ' + y;
     for (let i = 1; i <= 12; i++) baris(y + '-' + p2(i), BLN_PANJANG[i - 1].slice(0, 3));
@@ -876,7 +912,7 @@ app.get('/api/laporan', (req, res) => {
     const jml = new Date(Date.UTC(y, m, 0)).getUTCDate();
     for (let i = 1; i <= jml; i++) baris(y + '-' + p2(m) + '-' + p2(i), String(i));
   }
-  const dalam = t => t >= mulai && t < akhir, kunci = t => new Date(t + OFFH).toISOString().slice(0, mode === 'tahun' ? 7 : 10);
+  const dalam = t => t >= mulai && t < akhir, kunci = t => new Date(t + OFFH).toISOString().slice(0, perBulan ? 7 : 10);
   const total = { omzet: 0, untung: 0, transaksi: 0, terjual: 0, tunai: 0, qris: 0, kasbon: 0, pelunasan: 0, pengeluaran: 0, diskon: 0, dibuang: 0, tanpaModal: 0 };
   const laris = {}, perKat = {}, katItem = new Map(T().items.map(i => [i.id, i.kategori || '']));
   for (const t of T().tx) {
@@ -896,13 +932,13 @@ app.get('/api/laporan', (req, res) => {
   const pengKat = {};
   for (const e of T().expenses) if (dalam(e.t)) { total.pengeluaran += e.jumlah; const kn = e.kategori || 'Lain-lain'; pengKat[kn] = (pengKat[kn] || 0) + e.jumlah; }
   const bulat = o => { for (const k of ['omzet', 'untung']) o[k] = Math.round(o[k]); o.qty != null && (o.qty = Math.round(o.qty * 100) / 100); return o; };
-  rows.forEach(bulat); bulat(total); total.dibuang = Math.round(total.dibuang);
+  rows.forEach(bulat); bulat(total); rows.forEach(r => r.terjual = Math.round(r.terjual * 100) / 100); total.terjual = Math.round(total.terjual * 100) / 100; total.dibuang = Math.round(total.dibuang);
   // Laba rugi: penjualan − modal barang terjual = laba kotor; − pengeluaran toko − barang dibuang = laba bersih
   const labaRugi = { penjualanKotor: total.omzet + total.diskon, diskon: total.diskon, penjualan: total.omzet, modal: total.omzet - total.untung, labaKotor: total.untung,
     pengeluaran: Object.entries(pengKat).sort((a, b) => b[1] - a[1]).map(([nama, jumlah]) => ({ nama, jumlah })), totalPengeluaran: total.pengeluaran, dibuang: total.dibuang,
     labaBersih: total.untung - total.pengeluaran - total.dibuang };
   const L = Object.values(laris).map(bulat);
-  res.json({ mode, tahun: y, bulan: m, mulai: tglUtc(mulai + OFFH), judul, rows, total, labaRugi,
+  res.json({ mode, tahun: y, bulan: m, mulai: tglUtc(mulai + OFFH), ...(mode === 'rentang' ? { dari: q.dari, sampai: q.sampai, perBulan } : {}), judul, rows, total, labaRugi,
     terlaris: L.slice().sort((a, b) => b.qty - a.qty || b.omzet - a.omzet).slice(0, 10),
     palingUntung: L.slice().sort((a, b) => b.untung - a.untung).slice(0, 10),
     perKategori: Object.values(perKat).map(bulat).sort((a, b) => b.omzet - a.omzet) });
@@ -1130,7 +1166,7 @@ app.post('/api/hapus-transaksi', (req, res) => {
     fs.writeFileSync(path.join(CADANGAN_DIR, 'sebelum-hapus-transaksi-' + tokoId + '-' + Date.now() + '.json'), JSON.stringify(sekarang));
   } catch (e) { return res.status(500).json({ error: 'Gagal menyimpan cadangan dulu, tidak ada yang dihapus: ' + e.message }); }
   let kembali = 0;
-  for (const x of t.tx) if (x.type === 'out' && !x.batal) { const it = t.items.find(i => i.id === x.itemId); if (it) { it.stok = Math.round(((+it.stok || 0) + x.qty) * 100) / 100; kembali++; } }
+  for (const x of t.tx) if (x.type === 'out' && !x.batal) { const it = t.items.find(i => i.id === x.itemId); if (it) { it.stok = (+it.stok || 0) + x.qty; rapiStok(it); kembali++; } }
   const jual = t.sales.length, omzet = t.sales.filter(s => !s.batal).reduce((a, s) => a + s.total, 0);
   t.tx = t.tx.filter(x => x.type !== 'out');
   t.sales = []; t.kasbon = []; t.tutupKasir = []; t.masukKunci = [];

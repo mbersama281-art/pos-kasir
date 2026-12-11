@@ -426,15 +426,15 @@ dialog::backdrop{background:#0008}
   <label>Merek<select id="f_merek" onchange="pilihMerek()"></select></label>
   <label>Nama barang<input id="f_nama" list="saranMerek" autocomplete="off" placeholder="pilih merek di atas, lalu tambah ukuran/rasa (mis. Goreng 85g)" onchange="tebakKategori()"></label><datalist id="saranMerek"></datalist>
   <div class="grid2">
-    <label>Satuan kecil<select id="f_satuan" onchange="hitungBeli()"><option>pcs</option><option>bungkus</option><option>slop</option><option>botol</option><option>renteng</option><option>kg</option><option>liter</option><option>dus</option></select></label>
+    <label>Satuan kecil<select id="f_satuan" onchange="hitungBeli();tampilEcerBox()"><option>pcs</option><option>bungkus</option><option>slop</option><option>botol</option><option>renteng</option><option>kg</option><option>liter</option><option>dus</option></select></label>
     <label>Satuan besar<select id="f_besar" onchange="gantiBesar()"><option>dus</option><option>slop</option><option>pak</option><option>karton</option><option>bal</option><option>krat</option><option>renteng</option></select></label>
     <label>Isi per <span class="nmBesar">dus</span> (kosongkan kalau tidak ada)<input id="f_isi" type="number" inputmode="numeric" oninput="hitungBeli()"><span id="f_isiCepat" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"></span></label>
     <label>Harga beli per <span class="nmBesar">dus</span><input id="f_beliDus" type="number" inputmode="numeric" oninput="hitungBeli()"></label>
     <label>Harga beli per satuan<input id="f_beli" type="number" inputmode="numeric"></label>
     <label>Harga jual per satuan<input id="f_jual" type="number" inputmode="numeric"></label>
     <label>Harga jual per <span class="nmBesar">dus</span><input id="f_jualDus" type="number" inputmode="numeric"></label>
-    <div id="f_ecerBox" style="grid-column:1/-1;border:1px dashed var(--line);border-radius:10px;padding:8px 10px"><label style="margin:0 0 4px"><b>Jual ketengan per batang</b> (bisa juga diatur langsung di Kasir lewat tombol "+ batang")</label>
-      <div class="grid2"><label>Isi per <span class="satKecil">satuan</span><span style="display:flex;gap:6px"><input id="f_ecer" type="number" inputmode="numeric" placeholder="mis. 12 atau 16" oninput="hitungStok()" style="flex:1;min-width:0"><select id="f_ecerNama" style="width:auto;margin:0" onchange="hitungStok()"><option>batang</option><option>biji</option><option>sachet</option><option>pcs</option><option>lembar</option></select></span></label>
+    <div id="f_ecerBox" style="grid-column:1/-1;border:1px dashed var(--line);border-radius:10px;padding:8px 10px"><label style="margin:0 0 4px"><b>Jual eceran</b> (mis. rokok per batang, renteng per sachet). Bisa juga diatur langsung di Kasir.</label>
+      <div class="grid2"><label>Isi per <span class="satKecil">satuan</span><span style="display:flex;gap:6px"><input id="f_ecer" type="number" inputmode="numeric" placeholder="mis. 12 atau 16" oninput="hitungStok()" style="flex:1;min-width:0"><select id="f_ecerNama" style="width:auto;margin:0" onchange="hitungStok()"><option>batang</option><option>sachet</option><option>pcs</option><option>biji</option><option>bungkus</option><option>lembar</option><option>butir</option></select></span></label>
       <label>Harga jual per <span class="nmEcer">batang</span><input id="f_jualEcer" type="number" inputmode="numeric" placeholder="mis. 2000"></label></div>
       <div class="muted" id="f_ecerInfo" style="font-size:12px"></div></div>
     <label>Barcode satuan (opsional)<span style="display:flex;gap:6px"><input id="f_kode" oninput="statusScan()" onchange="kenaliBarcode(this.value)" inputmode="numeric" placeholder="scan atau ketik" style="flex:1;min-width:0"><button type="button" class="sm alt" style="margin:0" onclick="scanKeForm('f_kode')" title="Scan pakai kamera">📷 Scan</button></span></label>
@@ -1202,23 +1202,34 @@ function cariBarang(){
   const nama=urai($('kcode').value).nama,box=$('ksug');
   if(!norm(nama)||bentukBarcode($('kcode').value)){box.innerHTML='';return}
   const m=cariCocok(nama,items);
-  box.innerHTML=m.length?m.map(x=>{const it=x.it;return `<div class="row" style="padding:8px 0;border-top:1px solid var(--line);gap:6px"><div style="min-width:0"><b>${esc(it.nama)}</b><div class="muted">stok ${esc(stokTxt(it))}</div></div><div class="row" style="gap:6px"><button class="sm" onclick="tambahBarang('${it.id}','satuan')">+ ${esc(it.satuan)}</button>${it.isi>0?`<button class="sm alt" onclick="tambahBarang('${it.id}','dus')">+ ${esc(BS(it))}</button>`:''}${kMode==='out'&&(it.ecer>0||isRokok(it))?`<button class="sm alt" onclick="tambahBarang('${it.id}','ecer')">+ ${esc(EN(it))}</button>`:''}</div></div>`}).join(''):`<p class="muted" style="margin:8px 0 0">Belum ada barang bernama "${esc(nama)}".${ME&&ME.role!=='kasir'?' <a href="#" onclick="barangBaruDariCari();return false">Simpan sebagai barang baru</a>':' Hubungi admin untuk menambahkannya.'}</p>`;
+  box.innerHTML=m.length?m.map(x=>{const it=x.it;return `<div class="row" style="padding:8px 0;border-top:1px solid var(--line);gap:6px"><div style="min-width:0"><b>${esc(it.nama)}</b><div class="muted">stok ${esc(stokTxt(it))}</div></div><div class="row" style="gap:6px"><button class="sm" onclick="tambahBarang('${it.id}','satuan')">+ ${esc(it.satuan)}</button>${it.isi>0?`<button class="sm alt" onclick="tambahBarang('${it.id}','dus')">+ ${esc(BS(it))}</button>`:''}${kMode==='out'&&bisaEcer(it)?`<button class="sm alt" onclick="tambahBarang('${it.id}','ecer')">+ ${esc(it.ecer>0?EN(it):tebakEcer(it))}</button>`:''}</div></div>`}).join(''):`<p class="muted" style="margin:8px 0 0">Belum ada barang bernama "${esc(nama)}".${ME&&ME.role!=='kasir'?' <a href="#" onclick="barangBaruDariCari();return false">Simpan sebagai barang baru</a>':' Hubungi admin untuk menambahkannya.'}</p>`;
 }
 const isRokok=it=>/rokok/i.test((it&&it.kategori)||'');
-// Rokok bisa dijual per batang dari Kasir. Kalau belum diatur, tanya isi per bungkus & harga per batang sekali saja.
+// Satuan yang sudah paling kecil (tidak bisa dipecah lagi): tidak perlu tombol eceran
+const SAT_TERKECIL=['pcs','biji','sachet','batang','butir','lembar','kg','liter','gram','ons','botol','kaleng','cup','gelas'];
+const bisaEcer=it=>!!it&&(it.ecer>0||isRokok(it)||!SAT_TERKECIL.includes(String(it.satuan||'').toLowerCase()));
+// Tebakan nama eceran: rokok = batang, renteng = sachet, lainnya pcs
+const tebakEcer=it=>it.ecerNama||(isRokok(it)?'batang':/renteng/i.test(it.satuan||'')?'sachet':'pcs');
+// Semua barang bisa dijual per satuan terkecil dari Kasir (rokok per batang, renteng per sachet, pak per pcs).
+// Kalau belum diatur, tanya isi & harga per eceran sekali saja.
 let ecerLanjut=null;
 function aturEcer(it,lanjut){
-  ecerLanjut=lanjut;$('eNama').textContent=it.nama;$('eIsi').value=it.ecer||(/\b(12|16|20)\b/.exec(it.nama)||[])[1]||'';$('eHarga').value=it.jualEcer||'';$('eHarga').dataset.id=it.id;if(it.jualEcer)$('eHarga').dataset.diubah=1;else delete $('eHarga').dataset.diubah;saranEcer();dlgEcer.showModal();setTimeout(()=>$('eIsi').focus(),30);
+  ecerLanjut=lanjut;$('eNama').textContent=it.nama;$('eBesar').textContent=it.satuan||'bungkus';$('eSat').value=tebakEcer(it);
+  $('eIsi').value=it.ecer||(isRokok(it)?(/\b(12|16|20)\b/.exec(it.nama)||[])[1]:'')||'';
+  $('eHarga').value=it.jualEcer||'';$('eHarga').dataset.id=it.id;if(it.jualEcer)$('eHarga').dataset.diubah=1;else delete $('eHarga').dataset.diubah;
+  saranEcer();dlgEcer.showModal();setTimeout(()=>$('eIsi').focus(),30);
 }
 function saranEcer(){
-  const it=items.find(i=>i.id===$('eHarga').dataset.id)||{},n=+$('eIsi').value||0;
-  if(n>=2&&it.jual>0&&!$('eHarga').dataset.diubah){$('eHarga').value=Math.ceil(it.jual/n/500)*500}
-  $('eInfo').textContent=n>=2&&it.jual>0?'Harga 1 '+(it.satuan||'bungkus')+' '+rp(it.jual)+' = '+rp(Math.round(it.jual/n))+' per batang. Ketengan biasanya dilebihkan sedikit.':'';
+  const it=items.find(i=>i.id===$('eHarga').dataset.id)||{},n=+$('eIsi').value||0,nm=$('eSat').value;
+  document.querySelectorAll('#dlgEcer .eS').forEach(e=>e.textContent=nm);
+  $('eCepat').innerHTML=(nm==='batang'?[12,16,20]:[5,6,10,12]).map(x=>`<button type="button" class="sm alt" onclick="$('eIsi').value=${x};saranEcer()">${x}</button>`).join('');
+  if(n>=2&&it.jual>0&&!$('eHarga').dataset.diubah){const per=it.jual/n,k=per>=1000?500:100;$('eHarga').value=Math.ceil(per/k)*k}
+  $('eInfo').textContent=n>=2&&it.jual>0?'Harga 1 '+(it.satuan||'')+' '+rp(it.jual)+' = '+rp(Math.round(it.jual/n))+' per '+nm+'. Eceran biasanya dilebihkan sedikit.':'';
 }
 async function simpanEcer(){
   const id=$('eHarga').dataset.id;
-  try{const it=await api('/api/items/'+id+'/ketengan','POST',{ecer:+$('eIsi').value,jualEcer:+$('eHarga').value,ecerNama:'batang'});
-    const i=items.findIndex(x=>x.id===id);if(i>=0)items[i]=it;simpanItemsHp();dlgEcer.close();toast('Ketengan '+it.nama+' tersimpan ✅');const f=ecerLanjut;ecerLanjut=null;if(f)f();
+  try{const it=await api('/api/items/'+id+'/ketengan','POST',{ecer:+$('eIsi').value,jualEcer:+$('eHarga').value,ecerNama:$('eSat').value});
+    const i=items.findIndex(x=>x.id===id);if(i>=0)items[i]=it;simpanItemsHp();dlgEcer.close();toast('Eceran '+it.nama+' tersimpan ✅');const f=ecerLanjut;ecerLanjut=null;if(f)f();
   }catch(e){toast(e.message)}
 }
 function tambahBarang(id,unit){
@@ -1316,7 +1327,7 @@ function renderKasir(){
     const it=items.find(i=>i.id===l.itemId); if(!it) return '';
     const h=hargaUnit(it,l.unit,l.qty),gr=kMode==='out'&&l.unit==='satuan'&&h<it.jual; total+=h*l.qty; dus+=l.unit==='dus'?l.qty:0;
     return `<div class="card"><div class="row"><div><b>${esc(it.nama)}</b><div class="muted">${l.unit==='dus'?'per '+esc(BS(it))+' (isi '+it.isi+')':l.unit==='ecer'?'ketengan per '+esc(EN(it)):'per '+esc(it.satuan)}${' • '+rp(h)}${gr?' <span class="badge" style="font-size:11px">harga grosir</span>':''}${kMode==='out'&&l.unit==='satuan'&&!gr&&(it.grosir||[]).length?' <span class="muted">(grosir mulai '+it.grosir[0].min+' '+esc(it.satuan)+': '+rp(it.grosir[0].harga)+')</span>':''}${kMode==='out'&&statusExp(it)?' <span class="badge low" style="font-size:11px">⏰ '+teksExp(statusExp(it))+'</span>':''}</div></div>
-      <div class="row">${it.isi>0||(kMode==='out'&&(it.ecer>0||isRokok(it)))?`<select style="width:auto;margin:0" onchange="gantiUnitCart(${idx},this.value)">${kMode==='out'&&(it.ecer>0||isRokok(it))?`<option value="ecer"${l.unit==='ecer'?' selected':''}>${esc(EN(it))}</option>`:''}<option value="satuan"${l.unit==='satuan'?' selected':''}>${esc(it.satuan)}</option>${it.isi>0?`<option value="dus"${l.unit==='dus'?' selected':''}>${esc(BS(it))} (isi ${it.isi})</option>`:''}</select>`:''}<input type="number" inputmode="numeric" min="1" value="${l.qty}" style="width:80px;margin:0" onchange="cart[${idx}].qty=Math.max(0,+this.value||0);renderKasir()">
+      <div class="row">${it.isi>0||(kMode==='out'&&bisaEcer(it))?`<select style="width:auto;margin:0" onchange="gantiUnitCart(${idx},this.value)">${kMode==='out'&&bisaEcer(it)?`<option value="ecer"${l.unit==='ecer'?' selected':''}>${esc(it.ecer>0?EN(it):tebakEcer(it))}</option>`:''}<option value="satuan"${l.unit==='satuan'?' selected':''}>${esc(it.satuan)}</option>${it.isi>0?`<option value="dus"${l.unit==='dus'?' selected':''}>${esc(BS(it))} (isi ${it.isi})</option>`:''}</select>`:''}<input type="number" inputmode="numeric" min="1" value="${l.qty}" style="width:80px;margin:0" onchange="cart[${idx}].qty=Math.max(0,+this.value||0);renderKasir()">
       <button class="sm red" onclick="cart.splice(${idx},1);renderKasir()">✕</button></div></div></div>`;
   }).join('')||'<p class="muted" style="text-align:center">Belum ada barang. Ketik nama barang untuk mulai.</p>';
   simpanCart();
@@ -1621,8 +1632,9 @@ const satBaris=l=>l.unit==='dus'?besarBaris(l):l.unit==='ecer'?(l.ecerNama||'bat
 const baseQty=(it,u,q)=>u==='dus'?q*(it.isi||0):u==='ecer'?(it.ecer>0?q/it.ecer:0):q;
 const EN=it=>(it&&it.ecerNama)||'batang';
 // Rokok: kemasan besarnya slop (isi 10 bungkus), bukan dus
+function tampilEcerBox(){$('f_ecerBox').style.display=/rokok/i.test($('f_kategori').value)||+$('f_ecer').value>0||!SAT_TERKECIL.includes($('f_satuan').value.toLowerCase())?'':'none';if(!(+$('f_ecer').value>0))$('f_ecerNama').value=tebakEcer({kategori:$('f_kategori').value,satuan:$('f_satuan').value});hitungStok()}
 function aturRokok(){
-  $('f_ecerBox').style.display=/rokok/i.test($('f_kategori').value)||+$('f_ecer').value>0?'':'none';
+  tampilEcerBox();
   if(!/rokok/i.test($('f_kategori').value))return;
   $('f_besar').value='slop';if($('f_satuan').value==='pcs'||$('f_satuan').value==='slop')$('f_satuan').value='bungkus';if(!$('f_isi').value)$('f_isi').value=10;$('f_ecerNama').value='batang';gantiBesar();
 }
@@ -1975,10 +1987,11 @@ if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.ser
 <div id="struk"></div>
 <dialog id="dlgEcer">
   <form method="dialog" onsubmit="event.preventDefault();simpanEcer()">
-    <b>Jual ketengan: <span id="eNama"></span></b>
-    <div class="muted" style="margin-top:6px">Cukup sekali. Berikutnya tinggal tekan "+ batang" di Kasir.</div>
-    <label>Isi berapa batang per bungkus?<input id="eIsi" type="number" inputmode="numeric" min="2" oninput="saranEcer()"><span style="display:flex;gap:6px;margin-top:6px"><button type="button" class="sm alt" onclick="$('eIsi').value=12;saranEcer()">12</button><button type="button" class="sm alt" onclick="$('eIsi').value=16;saranEcer()">16</button><button type="button" class="sm alt" onclick="$('eIsi').value=20;saranEcer()">20</button></span></label>
-    <label>Harga jual per batang (Rp)<input id="eHarga" type="number" inputmode="numeric" min="1" oninput="this.dataset.diubah=1"></label>
+    <b>Jual eceran: <span id="eNama"></span></b>
+    <div class="muted" style="margin-top:6px">Cukup sekali. Berikutnya tinggal tekan tombolnya di Kasir.</div>
+    <label>Dijual per<select id="eSat" onchange="saranEcer()"><option>batang</option><option>sachet</option><option>pcs</option><option>biji</option><option>bungkus</option><option>lembar</option><option>butir</option></select></label>
+    <label>1 <span id="eBesar">bungkus</span> isi berapa <span class="eS">batang</span>?<input id="eIsi" type="number" inputmode="numeric" min="2" oninput="saranEcer()"><span id="eCepat" style="display:flex;gap:6px;margin-top:6px"></span></label>
+    <label>Harga jual per <span class="eS">batang</span> (Rp)<input id="eHarga" type="number" inputmode="numeric" min="1" oninput="this.dataset.diubah=1"></label>
     <div class="muted" id="eInfo" style="font-size:13px"></div>
     <div style="text-align:right;margin-top:14px"><button type="button" class="alt" onclick="dlgEcer.close()">Batal</button> <button>Simpan &amp; jual</button></div>
   </form>
